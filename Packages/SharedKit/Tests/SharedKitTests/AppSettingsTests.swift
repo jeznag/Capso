@@ -17,6 +17,32 @@ struct AppSettingsTests {
         #expect(AppSettings(defaults: defaults).recordingAutoCopy)
     }
 
+    @Test("Finder metadata defaults on and persists")
+    func finderMetadataPersists() {
+        let suite = "test.finderMetadataEnabled"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+
+        let first = AppSettings(defaults: defaults)
+        #expect(first.finderMetadataEnabled)
+
+        first.finderMetadataEnabled = false
+        #expect(!AppSettings(defaults: defaults).finderMetadataEnabled)
+    }
+
+    @Test("Browser page URL capture defaults off and persists")
+    func browserPageURLCapturePersists() {
+        let suite = "test.browserPageURLCaptureEnabled"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+
+        let first = AppSettings(defaults: defaults)
+        #expect(!first.browserPageURLCaptureEnabled)
+
+        first.browserPageURLCaptureEnabled = true
+        #expect(AppSettings(defaults: defaults).browserPageURLCaptureEnabled)
+    }
+
     @Test("Low disk space warning defaults on and persists")
     func lowDiskSpaceWarningPersists() {
         let suite = "test.warnAboutLowDiskSpace"

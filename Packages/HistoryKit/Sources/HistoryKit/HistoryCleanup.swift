@@ -30,7 +30,7 @@ public enum HistoryRetention: String, CaseIterable, Sendable {
 
 /// Enforces retention policy by deleting expired entries and their files.
 public enum HistoryCleanup {
-    /// Delete entries older than the retention period.
+    /// Delete processed entries older than the retention period. Unprocessed entries are kept.
     /// Returns the number of entries removed.
     @discardableResult
     public static func enforce(store: HistoryStore, retention: HistoryRetention) throws -> Int {

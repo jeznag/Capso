@@ -29,6 +29,15 @@ public struct HistoryEntry: Identifiable, Codable, Sendable, Equatable, Fetchabl
     public var annotationFileName: String?
     public let fileSize: Int64
     public var cloudURL: String?
+    /// When the user marked this capture as dealt with. `nil` means it is still in the Inbox,
+    /// which also exempts it from retention cleanup.
+    public var processedAt: Date?
+    /// Human-readable origin of the capture, e.g. "Safari › Bug report – Focus Bear".
+    public var contextBreadcrumb: String?
+    /// Where the capture was last saved on disk, so its Finder tags can follow the processed status.
+    public var exportedFilePath: String?
+
+    public var isProcessed: Bool { processedAt != nil }
 
     public init(
         id: UUID = UUID(),
@@ -43,7 +52,10 @@ public struct HistoryEntry: Identifiable, Codable, Sendable, Equatable, Fetchabl
         fullImageFileName: String,
         annotationFileName: String? = nil,
         fileSize: Int64,
-        cloudURL: String? = nil
+        cloudURL: String? = nil,
+        processedAt: Date? = nil,
+        contextBreadcrumb: String? = nil,
+        exportedFilePath: String? = nil
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -58,6 +70,19 @@ public struct HistoryEntry: Identifiable, Codable, Sendable, Equatable, Fetchabl
         self.annotationFileName = annotationFileName
         self.fileSize = fileSize
         self.cloudURL = cloudURL
+        self.processedAt = processedAt
+        self.contextBreadcrumb = contextBreadcrumb
+        self.exportedFilePath = exportedFilePath
+    }
+}
+
+extension HistoryEntry {
+    /// Columns used by the processed-status and capture-context queries.
+    enum Columns {
+        static let createdAt = Column("createdAt")
+        static let processedAt = Column("processedAt")
+        static let contextBreadcrumb = Column("contextBreadcrumb")
+        static let exportedFilePath = Column("exportedFilePath")
     }
 }
 

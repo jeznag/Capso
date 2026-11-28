@@ -1021,6 +1021,23 @@ public final class AppSettings: @unchecked Sendable {
         set { defaults.set(newValue, forKey: "historyRetention") }
     }
 
+    private static let finderMetadataEnabledKey = "historyFinderMetadataEnabled"
+    private static let browserPageURLCaptureEnabledKey = "captureBrowserPageURLEnabled"
+
+    /// Tag saved captures "Unprocessed"/"Processed" plus the source app, and record their
+    /// origin as Finder's "Where from", so a Finder Smart Folder can act as an inbox.
+    public var finderMetadataEnabled: Bool {
+        get { defaults.object(forKey: Self.finderMetadataEnabledKey) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: Self.finderMetadataEnabledKey) }
+    }
+
+    /// Ask the frontmost browser for the page URL when capturing. Off by default because the
+    /// first lookup per browser triggers macOS's Automation permission prompt.
+    public var browserPageURLCaptureEnabled: Bool {
+        get { defaults.object(forKey: Self.browserPageURLCaptureEnabledKey) as? Bool ?? false }
+        set { defaults.set(newValue, forKey: Self.browserPageURLCaptureEnabledKey) }
+    }
+
     // MARK: OCR
     public var ocrKeepLineBreaks: Bool {
         get { defaults.object(forKey: "ocrKeepLineBreaks") as? Bool ?? true }

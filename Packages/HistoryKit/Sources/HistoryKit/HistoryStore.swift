@@ -10,6 +10,13 @@ public enum HistoryFilter: Sendable, Equatable {
     case collections  // PDF decks / collections
 }
 
+/// Filter for the processed (triage) status of history entries.
+public enum HistoryProcessedFilter: Sendable, Equatable, CaseIterable {
+    case unprocessed  // the Inbox
+    case processed
+    case all
+}
+
 /// Persistent store for capture history backed by SQLite via GRDB.
 public final class HistoryStore: Sendable {
     private let dbQueue: DatabaseQueue
@@ -88,6 +95,13 @@ public final class HistoryStore: Sendable {
                 t.column("sortOrder", .integer).notNull()
             }
         }
+        migrator.registerMigration("v4_add_processed_status_and_capture_context") { db in
+            try db.alter(table: HistoryEntry.databaseTableName) { t in
+                t.add(column: HistoryEntry.Columns.processedAt.name, .datetime)
+                t.add(column: HistoryEntry.Columns.contextBreadcrumb.name, .text)
+                t.add(column: HistoryEntry.Columns.exportedFilePath.name, .text)
+            }
+        }
         try migrator.migrate(dbQueue)
     }
 
@@ -99,29 +113,49 @@ public final class HistoryStore: Sendable {
         }
     }
 
-    public func fetchAll(filter: HistoryFilter = .all) throws -> [HistoryEntry] {
-        try dbQueue.read { db in
-            switch filter {
-            case .all:
-                return try HistoryEntry
-                    .filter(Column("captureMode") != HistoryCaptureMode.pdfPage.rawValue)
-                    .order(Column("createdAt").desc)
-                    .fetchAll(db)
-            case .screenshots:
-                let modes: [HistoryCaptureMode] = [.area, .fullscreen, .window]
-                return try HistoryEntry
-                    .filter(modes.map(\.rawValue).contains(Column("captureMode")))
-                    .order(Column("createdAt").desc)
-                    .fetchAll(db)
-            case .recordings:
-                let modes: [HistoryCaptureMode] = [.recording, .gif]
-                return try HistoryEntry
-                    .filter(modes.map(\.rawValue).contains(Column("captureMode")))
-                    .order(Column("createdAt").desc)
-                    .fetchAll(db)
-            case .collections:
-                return []
-            }
+    public func fetchAll(
+        filter: HistoryFilter = .all,
+        processed: HistoryProcessedFilter = .all
+    ) throws -> [HistoryEntry] {
+        guard let request = Self.entriesRequest(for: filter) else { return [] }
+        return try dbQueue.read { db in
+            try Self.applying(processed, to: request)
+                .order(Column("createdAt").desc)
+                .fetchAll(db)
+        }
+    }
+
+    /// Number of timeline entries (everything except `.pdfPage` rows) in the given processed state.
+    public func count(processed: HistoryProcessedFilter) throws -> Int {
+        guard let request = Self.entriesRequest(for: .all) else { return 0 }
+        return try dbQueue.read { db in
+            try Self.applying(processed, to: request).fetchCount(db)
+        }
+    }
+
+    private static func entriesRequest(for filter: HistoryFilter) -> QueryInterfaceRequest<HistoryEntry>? {
+        switch filter {
+        case .all:
+            return HistoryEntry.filter(Column("captureMode") != HistoryCaptureMode.pdfPage.rawValue)
+        case .screenshots:
+            let modes: [HistoryCaptureMode] = [.area, .fullscreen, .window]
+            return HistoryEntry.filter(modes.map(\.rawValue).contains(Column("captureMode")))
+        case .recordings:
+            let modes: [HistoryCaptureMode] = [.recording, .gif]
+            return HistoryEntry.filter(modes.map(\.rawValue).contains(Column("captureMode")))
+        case .collections:
+            return nil
+        }
+    }
+
+    private static func applying(
+        _ processed: HistoryProcessedFilter,
+        to request: QueryInterfaceRequest<HistoryEntry>
+    ) -> QueryInterfaceRequest<HistoryEntry> {
+        switch processed {
+        case .unprocessed: request.filter(HistoryEntry.Columns.processedAt == nil)
+        case .processed: request.filter(HistoryEntry.Columns.processedAt != nil)
+        case .all: request
         }
     }
 
@@ -152,9 +186,56 @@ public final class HistoryStore: Sendable {
         }
     }
 
-    /// Deletes entries older than `date`, excluding any entry currently referenced
-    /// by a collection so imported PDFs and interleaved screenshots are protected
-    /// from automatic retention cleanup.
+    /// Marks entries as processed. Entries that are already processed keep their original
+    /// `processedAt`, so retention still counts from when they were first dealt with.
+    /// Returns the number of entries that changed.
+    @discardableResult
+    public func markProcessed(ids: [UUID], at date: Date = Date()) throws -> Int {
+        guard !ids.isEmpty else { return 0 }
+        return try dbQueue.write { db in
+            try HistoryEntry
+                .filter(ids: ids)
+                .filter(HistoryEntry.Columns.processedAt == nil)
+                .updateAll(db, HistoryEntry.Columns.processedAt.set(to: date))
+        }
+    }
+
+    /// Moves entries back to the Inbox. Returns the number of entries that changed.
+    @discardableResult
+    public func markUnprocessed(ids: [UUID]) throws -> Int {
+        guard !ids.isEmpty else { return 0 }
+        return try dbQueue.write { db in
+            try HistoryEntry
+                .filter(ids: ids)
+                .filter(HistoryEntry.Columns.processedAt != nil)
+                .updateAll(db, HistoryEntry.Columns.processedAt.set(to: nil))
+        }
+    }
+
+    /// Set or clear the capture-context breadcrumb. Returns whether a row matched `id`.
+    @discardableResult
+    public func setContextBreadcrumb(id: UUID, breadcrumb: String?) throws -> Bool {
+        try dbQueue.write { db in
+            try HistoryEntry
+                .filter(id: id)
+                .updateAll(db, HistoryEntry.Columns.contextBreadcrumb.set(to: breadcrumb)) > 0
+        }
+    }
+
+    /// Records where a capture was saved on disk. Returns whether a row matched `id`.
+    @discardableResult
+    public func setExportedFilePath(id: UUID, path: String?) throws -> Bool {
+        try dbQueue.write { db in
+            try HistoryEntry
+                .filter(id: id)
+                .updateAll(db, HistoryEntry.Columns.exportedFilePath.set(to: path)) > 0
+        }
+    }
+
+    /// Deletes processed entries that were captured and processed before `date`.
+    /// Unprocessed entries are never deleted, so nothing leaves the Inbox without the
+    /// user's say-so. Entries referenced by a collection are also excluded so imported
+    /// PDFs and interleaved screenshots are protected from automatic retention cleanup.
     public func deleteOlderThan(_ date: Date) throws -> [HistoryEntry] {
         try dbQueue.write { db in
             let protectedIDs = try UUID.fetchSet(
@@ -162,7 +243,9 @@ public final class HistoryStore: Sendable {
                 sql: "SELECT DISTINCT entryID FROM \(HistoryCollectionItem.databaseTableName)"
             )
             let candidates = try HistoryEntry
-                .filter(Column("createdAt") < date)
+                .filter(HistoryEntry.Columns.createdAt < date)
+                .filter(HistoryEntry.Columns.processedAt != nil)
+                .filter(HistoryEntry.Columns.processedAt < date)
                 .fetchAll(db)
             let expired = candidates.filter { !protectedIDs.contains($0.id) }
             for entry in expired {
@@ -174,25 +257,12 @@ public final class HistoryStore: Sendable {
 
     public func count(filter: HistoryFilter = .all) throws -> Int {
         try dbQueue.read { db in
+            let entryCount = try Self.entriesRequest(for: filter)?.fetchCount(db) ?? 0
             switch filter {
-            case .all:
-                let nonPDFCount = try HistoryEntry
-                    .filter(Column("captureMode") != HistoryCaptureMode.pdfPage.rawValue)
-                    .fetchCount(db)
-                let collectionCount = try HistoryCollection.fetchCount(db)
-                return nonPDFCount + collectionCount
-            case .screenshots:
-                let modes: [HistoryCaptureMode] = [.area, .fullscreen, .window]
-                return try HistoryEntry
-                    .filter(modes.map(\.rawValue).contains(Column("captureMode")))
-                    .fetchCount(db)
-            case .recordings:
-                let modes: [HistoryCaptureMode] = [.recording, .gif]
-                return try HistoryEntry
-                    .filter(modes.map(\.rawValue).contains(Column("captureMode")))
-                    .fetchCount(db)
-            case .collections:
-                return try HistoryCollection.fetchCount(db)
+            case .all, .collections:
+                return entryCount + (try HistoryCollection.fetchCount(db))
+            case .screenshots, .recordings:
+                return entryCount
             }
         }
     }

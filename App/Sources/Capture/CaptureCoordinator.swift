@@ -61,6 +61,7 @@ final class CaptureCoordinator {
     private struct SourceApplication: Sendable {
         let name: String?
         let bundleIdentifier: String?
+        let windowTitle: String?
     }
 
     /// User's answer to the "Overwrite Original" / "Save as New Copy" prompt
@@ -117,7 +118,11 @@ final class CaptureCoordinator {
         let name = app.localizedName?.trimmingCharacters(in: .whitespacesAndNewlines)
         let bundleIdentifier = app.bundleIdentifier
         guard !(name?.isEmpty ?? true) || bundleIdentifier != nil else { return nil }
-        return SourceApplication(name: name, bundleIdentifier: bundleIdentifier)
+        return SourceApplication(
+            name: name,
+            bundleIdentifier: bundleIdentifier,
+            windowTitle: CaptureContext.frontWindowTitle(ownerProcessID: app.processIdentifier)
+        )
     }
 
     private func captureResultWithPendingSource(_ result: CaptureResult) -> CaptureResult {
@@ -1719,7 +1724,9 @@ final class CaptureCoordinator {
         }
         automatedCaptureDeadline = nil
 
+        let sourceApplication = pendingSourceApplication
         let result = captureResultWithPendingSource(capturedResult)
+        let context = captureContext(for: result, source: sourceApplication)
         let action = pendingAction
         pendingAction = .default
         let outputResult = beautifiedResultIfNeeded(timestampedResultIfNeeded(result), action: action)
@@ -1733,6 +1740,7 @@ final class CaptureCoordinator {
         // Pre-generate the history entry ID so we can wire the cloud URL callback
         // before the async save completes.
         let entryID = UUID()
+        var exportedFileURL: URL?
 
         switch action {
         case .clipboard:
@@ -1747,11 +1755,11 @@ final class CaptureCoordinator {
         case .pin:
             pinToScreen(outputResult, anchor: anchorRect(for: result))
         case .save:
-            saveImageToFile(outputResult)
+            exportedFileURL = saveImageToFile(outputResult, context: context)
         case .share:
             // Skip Quick Access, save to history, then upload in background.
             logDiagnostic("Cloud Share capture completed mode=\(outputResult.mode) displayID=\(outputResult.displayID)")
-            historyCoordinator?.saveCapture(result: outputResult, entryID: entryID)
+            historyCoordinator?.saveCapture(result: outputResult, entryID: entryID, context: context)
             if let coord = shareCoordinator {
                 Task { await self.performShareAfterCapture(result: outputResult, entryID: entryID, coord: coord) }
             } else {
@@ -1764,14 +1772,16 @@ final class CaptureCoordinator {
             return  // history already saved above; skip the call below
         case .default:
             let shouldAutoUpload = settings.cloudShareAutoUploadEnabled && shareCoordinator != nil
-            let savedFileURL = applyDefaultPostCaptureActions(outputResult, entryID: entryID)
+            let savedFileURL = applyDefaultPostCaptureActions(outputResult, entryID: entryID, context: context)
+            exportedFileURL = savedFileURL
             if settings.screenshotShowPreview {
                 showQuickAccess(
                     for: outputResult,
                     entryID: entryID,
                     autoUpload: shouldAutoUpload,
                     preferredFileURL: savedFileURL,
-                    animationSourceFrame: quickAccessAnimationSourceFrame(for: outputResult)
+                    animationSourceFrame: quickAccessAnimationSourceFrame(for: outputResult),
+                    context: context
                 )
             } else if shouldAutoUpload, let coord = shareCoordinator {
                 Task {
@@ -1785,8 +1795,25 @@ final class CaptureCoordinator {
         }
 
         if action.savesOriginalCaptureToHistory {
-            historyCoordinator?.saveCapture(result: action == .ocr ? result : outputResult, entryID: entryID)
+            historyCoordinator?.saveCapture(
+                result: action == .ocr ? result : outputResult,
+                entryID: entryID,
+                context: context,
+                exportedFileURL: exportedFileURL
+            )
         }
+    }
+
+    private func captureContext(for result: CaptureResult, source: SourceApplication?) -> CaptureContext {
+        // The remembered front window only describes the capture when it belongs to the same app
+        // (a window capture can target a background app).
+        let sourceWindowTitle = source?.bundleIdentifier == result.appBundleIdentifier ? source?.windowTitle : nil
+        return CaptureContext(
+            appName: result.appName,
+            bundleIdentifier: result.appBundleIdentifier,
+            windowTitle: result.windowName ?? sourceWindowTitle,
+            includesPageURL: settings.browserPageURLCaptureEnabled
+        )
     }
 
     /// The real camera-shutter sound macOS itself plays for Cmd+Shift+3/4.
@@ -1810,7 +1837,8 @@ final class CaptureCoordinator {
         autoUpload: Bool,
         preferredFileURL: URL? = nil,
         pasteboard: NSPasteboard = .general,
-        animationSourceFrame: NSRect? = nil
+        animationSourceFrame: NSRect? = nil,
+        context: CaptureContext? = nil
     ) -> QuickAccessWindow {
         // If the stack is full, evict the oldest (the one anchored at the
         // bottom slot) with a slide-off-left animation. The remaining
@@ -1849,7 +1877,7 @@ final class CaptureCoordinator {
         }
         window.onSave = { [weak self, weak window] in
             guard let self, let window else { return }
-            guard let savedFileURL = self.saveImageToFile(result) else {
+            guard let savedFileURL = self.saveImageToFile(result, context: context) else {
                 self.showToast(
                     String(localized: "Failed to save screenshot"),
                     icon: "exclamationmark.triangle.fill",
@@ -1858,6 +1886,7 @@ final class CaptureCoordinator {
                 )
                 return
             }
+            self.historyCoordinator?.setExportedFileURL(id: entryID, url: savedFileURL)
             if self.settings.screenshotAutoCopy,
                self.settings.screenshotClipboardContent == .filePath {
                 self.copyScreenshotToClipboard(
@@ -1879,6 +1908,8 @@ final class CaptureCoordinator {
                       sourceWindowTitle: result.windowName,
                       template: self.settings.screenshotFilenameTemplate
                   ) else { return }
+            self.applyFinderMetadata(to: savedFileURL, context: context)
+            self.historyCoordinator?.setExportedFileURL(id: entryID, url: savedFileURL)
             if self.settings.screenshotAutoCopy,
                self.settings.screenshotClipboardContent == .filePath {
                 self.copyScreenshotToClipboard(
@@ -1920,7 +1951,14 @@ final class CaptureCoordinator {
         }
         window.onDismissedUnused = { [weak self] in
             self?.reopenLastClosedQuickAccess = { [weak self] in
-                self?.showQuickAccess(for: result, entryID: entryID, autoUpload: false, preferredFileURL: preferredFileURL, pasteboard: pasteboard)
+                self?.showQuickAccess(
+                    for: result,
+                    entryID: entryID,
+                    autoUpload: false,
+                    preferredFileURL: preferredFileURL,
+                    pasteboard: pasteboard,
+                    context: context
+                )
             }
         }
         window.onClose = { [weak self, weak window] in
@@ -2273,7 +2311,8 @@ final class CaptureCoordinator {
     func applyDefaultPostCaptureActions(
         _ result: CaptureResult,
         entryID: UUID,
-        pasteboard: NSPasteboard = .general
+        pasteboard: NSPasteboard = .general,
+        context: CaptureContext? = nil
     ) -> URL? {
         if settings.screenshotAutoCopy,
            settings.screenshotClipboardContent == .image {
@@ -2284,7 +2323,7 @@ final class CaptureCoordinator {
             )
         }
         let savedFileURL = settings.screenshotAutoSave
-            ? saveImageToFile(result)
+            ? saveImageToFile(result, context: context)
             : nil
         if settings.screenshotAutoCopy,
            settings.screenshotClipboardContent == .filePath {
@@ -2298,14 +2337,35 @@ final class CaptureCoordinator {
         return savedFileURL
     }
 
+    /// Saves the capture to the export folder. With a `context`, the file is also tagged
+    /// for the processed inbox (see `applyFinderMetadata`).
     @discardableResult
-    private func saveImageToFile(_ result: CaptureResult) -> URL? {
-        saveImageToFile(
+    private func saveImageToFile(_ result: CaptureResult, context: CaptureContext? = nil) -> URL? {
+        let savedFileURL = saveImageToFile(
             result.image,
             sourceAppName: result.appName,
             sourceWindowTitle: result.windowName,
             date: result.timestamp
         )
+        if let savedFileURL, let context {
+            applyFinderMetadata(to: savedFileURL, context: context)
+        }
+        return savedFileURL
+    }
+
+    /// Tags a saved capture "Unprocessed" plus its source app and records the breadcrumb as
+    /// Finder's "Where from", so a Smart Folder on the tag works as an inbox outside Capso.
+    private func applyFinderMetadata(to url: URL, context: CaptureContext?) {
+        guard settings.finderMetadataEnabled, let context else { return }
+        do {
+            try CaptureFinderMetadata.tagNewCapture(at: url, sourceAppName: context.sourceAppName)
+        } catch {
+            logDiagnostic("Finder tags failed error=\(error.localizedDescription)")
+        }
+        Task.detached(priority: .utility) {
+            guard let breadcrumb = await context.fullBreadcrumb else { return }
+            try? CaptureFinderMetadata.setWhereFroms([breadcrumb], at: url)
+        }
     }
 
     @discardableResult
@@ -2383,7 +2443,7 @@ final class CaptureCoordinator {
             appBundleIdentifier: sourceApp?.bundleIdentifier,
             displayID: screen.displayID
         )
-        historyCoordinator?.saveCapture(result: result)
+        historyCoordinator?.saveCapture(result: result, context: captureContext(for: result, source: sourceApp))
     }
 
     private func showToast(

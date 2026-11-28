@@ -39,6 +39,7 @@ final class HistoryCoordinator {
     private(set) var pdfImportError: String?
     private(set) var totalSize: Int64 = 0
     var currentFilter: HistoryFilter = .all
+    private(set) var currentProcessedFilter: HistoryProcessedFilter = .unprocessed
     /// Cloud sharing coordinator — set by AppDelegate after creation.
     /// Non-nil only when cloud sharing is configured.
     var shareCoordinator: ShareCoordinator?
@@ -96,7 +97,7 @@ final class HistoryCoordinator {
         guard let store else { return }
         persistHeldCloudURLs(using: store)
         do {
-            entries = try store.fetchAll(filter: currentFilter)
+            entries = try store.fetchAll(filter: currentFilter, processed: currentProcessedFilter)
             collections = try store.fetchCollectionSummaries()
             if let activeCollectionID {
                 if collections.contains(where: { $0.id == activeCollectionID }) {
@@ -116,6 +117,11 @@ final class HistoryCoordinator {
 
     func setFilter(_ filter: HistoryFilter) {
         currentFilter = filter
+        loadEntries()
+    }
+
+    func setProcessedFilter(_ filter: HistoryProcessedFilter) {
+        currentProcessedFilter = filter
         loadEntries()
     }
 
@@ -686,7 +692,12 @@ final class HistoryCoordinator {
     ///   this entry before the async save completes (e.g. to wire the cloud URL).
     /// - Returns: The UUID used for the new entry.
     @discardableResult
-    func saveCapture(result: CaptureResult, entryID: UUID = UUID()) -> UUID {
+    func saveCapture(
+        result: CaptureResult,
+        entryID: UUID = UUID(),
+        context: CaptureContext? = nil,
+        exportedFileURL: URL? = nil
+    ) -> UUID {
         guard settings.historyEnabled, let store else { return entryID }
 
         pendingCloudURLs.begin(id: entryID)
@@ -734,12 +745,17 @@ final class HistoryCoordinator {
                     sourceWindowTitle: result.windowName,
                     thumbnailFileName: thumbName,
                     fullImageFileName: fullImageName,
-                    fileSize: Int64(pngData.count)
+                    fileSize: Int64(pngData.count),
+                    contextBreadcrumb: context?.baseBreadcrumb,
+                    exportedFilePath: exportedFileURL?.path
                 )
 
                 try store.insert(entry)
 
                 await MainActor.run { self.finishPendingHistoryInsert(id: entryID) }
+                if await Self.storeFullBreadcrumb(of: context, forEntry: entryID, in: store) {
+                    await MainActor.run { self.loadEntries() }
+                }
             } catch {
                 print("Failed to save capture to history: \(error)")
                 await MainActor.run { self.cancelPendingHistoryInsert(id: entryID) }
@@ -808,6 +824,23 @@ final class HistoryCoordinator {
         return entryID
     }
 
+    /// The page URL lookup can take a moment, so the entry is inserted with the base breadcrumb
+    /// first and upgraded once the URL arrives. Returns whether the stored breadcrumb changed.
+    nonisolated private static func storeFullBreadcrumb(
+        of context: CaptureContext?,
+        forEntry id: UUID,
+        in store: HistoryStore
+    ) async -> Bool {
+        guard let context, let fullBreadcrumb = await context.fullBreadcrumb,
+              fullBreadcrumb != context.baseBreadcrumb else { return false }
+        do {
+            return try store.setContextBreadcrumb(id: id, breadcrumb: fullBreadcrumb)
+        } catch {
+            print("Failed to store capture breadcrumb: \(error)")
+            return false
+        }
+    }
+
     private func finishPendingHistoryInsert(id: UUID) {
         _ = pendingCloudURLs.finish(id: id)
         loadEntries()
@@ -840,6 +873,51 @@ final class HistoryCoordinator {
             return image
         } catch {
             return nil
+        }
+    }
+
+    // MARK: - Processed Status
+
+    /// Marks entries processed (or back to unprocessed) and swaps the status tag on their saved files.
+    func setProcessed(_ isProcessed: Bool, for entries: [HistoryEntry]) {
+        guard let store, !entries.isEmpty else { return }
+        let ids = entries.map(\.id)
+        do {
+            if isProcessed {
+                try store.markProcessed(ids: ids)
+            } else {
+                try store.markUnprocessed(ids: ids)
+            }
+            syncFinderStatusTags(for: entries, isProcessed: isProcessed)
+            loadEntries()
+        } catch {
+            print("Failed to update processed status: \(error)")
+        }
+    }
+
+    func processedCount(for filter: HistoryProcessedFilter) -> Int {
+        guard let store else { return 0 }
+        return (try? store.count(processed: filter)) ?? 0
+    }
+
+    func setExportedFileURL(id: UUID, url: URL) {
+        guard let store else { return }
+        do {
+            try store.setExportedFilePath(id: id, path: url.path)
+        } catch {
+            print("Failed to record exported file path: \(error)")
+        }
+    }
+
+    private func syncFinderStatusTags(for entries: [HistoryEntry], isProcessed: Bool) {
+        guard settings.finderMetadataEnabled else { return }
+        let fileManager = FileManager.default
+        for path in entries.compactMap(\.exportedFilePath) where fileManager.fileExists(atPath: path) {
+            do {
+                try CaptureFinderMetadata.setProcessedTag(isProcessed, at: URL(fileURLWithPath: path))
+            } catch {
+                print("Failed to update Finder tags: \(error)")
+            }
         }
     }
 

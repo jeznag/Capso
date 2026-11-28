@@ -16,6 +16,12 @@ let package = Package(
                 .product(name: "GRDB", package: "GRDB.swift"),
             ]
         ),
-        .testTarget(name: "HistoryKitTests", dependencies: ["HistoryKit"]),
+        .testTarget(
+            name: "HistoryKitTests",
+            dependencies: [
+                "HistoryKit",
+                .product(name: "GRDB", package: "GRDB.swift"),
+            ]
+        ),
     ]
 )

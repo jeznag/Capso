@@ -960,6 +960,30 @@ final class PreferencesViewModel {
         }
     }
 
+    var finderMetadataEnabled: Bool {
+        get {
+            access(keyPath: \.finderMetadataEnabled)
+            return settings.finderMetadataEnabled
+        }
+        set {
+            withMutation(keyPath: \.finderMetadataEnabled) {
+                settings.finderMetadataEnabled = newValue
+            }
+        }
+    }
+
+    var browserPageURLCaptureEnabled: Bool {
+        get {
+            access(keyPath: \.browserPageURLCaptureEnabled)
+            return settings.browserPageURLCaptureEnabled
+        }
+        set {
+            withMutation(keyPath: \.browserPageURLCaptureEnabled) {
+                settings.browserPageURLCaptureEnabled = newValue
+            }
+        }
+    }
+
     var appVersion: String {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"

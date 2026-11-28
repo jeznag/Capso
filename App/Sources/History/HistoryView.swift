@@ -50,7 +50,8 @@ struct HistoryView: View {
     private var showsCollectionsSection: Bool {
         switch coordinator.currentFilter {
         case .all:
-            !coordinator.collections.isEmpty
+            // PDF collections have no processed status, so they only appear when not triaging.
+            !coordinator.collections.isEmpty && coordinator.currentProcessedFilter == .all
         case .collections:
             true
         case .screenshots, .recordings:
@@ -62,11 +63,19 @@ struct HistoryView: View {
         switch coordinator.currentFilter {
         case .collections:
             coordinator.collections.isEmpty
-        case .all:
-            coordinator.entries.isEmpty && coordinator.collections.isEmpty
-        case .screenshots, .recordings:
-            coordinator.entries.isEmpty
+        case .all, .screenshots, .recordings:
+            coordinator.entries.isEmpty && !showsCollectionsSection
         }
+    }
+
+    private var showsTriageBar: Bool {
+        coordinator.currentFilter != .collections
+    }
+
+    /// Whether the processed toggle on the current selection would mark it processed
+    /// (any selected entry still unprocessed) rather than move it back to the Inbox.
+    private var selectionTogglesToProcessed: Bool {
+        selectedEntries.contains { !$0.isProcessed }
     }
 
     private var selectedScreenshots: [HistoryEntry] {
@@ -92,6 +101,11 @@ struct HistoryView: View {
         VStack(spacing: 0) {
             filterBar
             Divider()
+
+            if showsTriageBar {
+                triageBar
+                Divider()
+            }
 
             if let progress = coordinator.pdfImportProgress {
                 pdfImportProgressBanner(progress)
@@ -217,23 +231,82 @@ struct HistoryView: View {
     }
 
     private func filterButton(_ title: LocalizedStringKey, filter: HistoryFilter, count: Int) -> some View {
-        Button {
+        segmentButton(title, count: count, isSelected: coordinator.currentFilter == filter) {
             coordinator.setFilter(filter)
-        } label: {
+        }
+    }
+
+    private func segmentButton(
+        _ title: LocalizedStringKey,
+        count: Int,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
             HStack(spacing: 4) {
                 Text(title)
                     .font(.system(size: 12, weight: .medium))
                 Text("\(count)")
                     .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(coordinator.currentFilter == filter ? .secondary : .tertiary)
+                    .foregroundStyle(isSelected ? .secondary : .tertiary)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 5)
-            .background(coordinator.currentFilter == filter ? .white.opacity(0.1) : .clear)
+            .background(isSelected ? .white.opacity(0.1) : .clear)
             .clipShape(RoundedRectangle(cornerRadius: 5))
         }
         .buttonStyle(.plain)
-        .foregroundStyle(coordinator.currentFilter == filter ? .primary : .secondary)
+        .foregroundStyle(isSelected ? .primary : .secondary)
+    }
+
+    // MARK: - Triage Bar
+
+    private var triageBar: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 1) {
+                processedFilterButton("Inbox", filter: .unprocessed)
+                processedFilterButton("Processed", filter: .processed)
+                processedFilterButton("All", filter: .all)
+            }
+            .padding(2)
+            .background(.quaternary.opacity(0.5))
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+
+            Spacer()
+
+            if !selection.isEmpty {
+                let marksProcessed = selectionTogglesToProcessed
+                Button {
+                    setProcessed(marksProcessed, for: selectedEntries)
+                } label: {
+                    Label(
+                        marksProcessed
+                            ? String(localized: "Mark Processed (\(selection.count))")
+                            : String(localized: "Mark Unprocessed (\(selection.count))"),
+                        systemImage: marksProcessed ? "checkmark.circle" : "tray.and.arrow.down"
+                    )
+                    .font(.system(size: 11.5, weight: .medium))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .keyboardShortcut("d", modifiers: .command)
+                .help(marksProcessed
+                    ? String(localized: "Mark Selected Captures as Processed (⌘D)")
+                    : String(localized: "Move Selected Captures Back to the Inbox (⌘D)"))
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+    }
+
+    private func processedFilterButton(_ title: LocalizedStringKey, filter: HistoryProcessedFilter) -> some View {
+        segmentButton(
+            title,
+            count: coordinator.processedCount(for: filter),
+            isSelected: coordinator.currentProcessedFilter == filter
+        ) {
+            coordinator.setProcessedFilter(filter)
+        }
     }
 
     // MARK: - PDF Import Banners
@@ -355,11 +428,15 @@ struct HistoryView: View {
                     let collectionTargets: [HistoryEntry] = selection.contains(entry.id) && selectedScreenshots.count > 1
                         ? selectedScreenshots
                         : [entry]
+                    let processedTargets: [HistoryEntry] = selection.contains(entry.id) ? selectedEntries : [entry]
                     HistoryItemView(
                         entry: entry,
                         coordinator: coordinator,
                         isSelected: selection.contains(entry.id),
-                        entriesForCollectionAction: collectionTargets
+                        entriesForCollectionAction: collectionTargets,
+                        onSetProcessed: { isProcessed in
+                            setProcessed(isProcessed, for: processedTargets)
+                        }
                     )
                     .id(entry.id)
                     .simultaneousGesture(TapGesture().onEnded {
@@ -455,6 +532,25 @@ struct HistoryView: View {
         anchorID = next
     }
 
+    /// Updates the processed status, moving the selection past entries that will drop out
+    /// of the current Inbox/Processed view.
+    private func setProcessed(_ isProcessed: Bool, for entries: [HistoryEntry]) {
+        guard !entries.isEmpty else { return }
+        if coordinator.currentProcessedFilter != .all {
+            selectNextEntry(skipping: Set(entries.map(\.id)))
+        }
+        coordinator.setProcessed(isProcessed, for: entries)
+    }
+
+    /// Selects the first entry after the earliest of `skippedIDs` that isn't itself skipped.
+    private func selectNextEntry(skipping skippedIDs: Set<UUID>) {
+        let ids = coordinator.entries.map(\.id)
+        let nextID = ids.firstIndex { skippedIDs.contains($0) }
+            .flatMap { first in ids.dropFirst(first).first { !skippedIDs.contains($0) } }
+        selection = nextID.map { [$0] } ?? []
+        anchorID = nextID
+    }
+
     private func confirmDelete(_ entries: [HistoryEntry]) {
         guard !entries.isEmpty else { return }
         let alert = NSAlert()
@@ -473,11 +569,7 @@ struct HistoryView: View {
         guard alert.runModal() == .alertFirstButtonReturn else { return }
 
         let alsoDeleteCloud = cloudBox?.state == .on
-        let ids = coordinator.entries.map(\.id)
-        let nextID = ids.firstIndex { selection.contains($0) }
-            .flatMap { first in ids.dropFirst(first).first { !selection.contains($0) } }
-        selection = nextID.map { [$0] } ?? []
-        anchorID = nextID
+        selectNextEntry(skipping: selection)
         Task {
             for entry in entries {
                 if alsoDeleteCloud, entry.cloudURL != nil {
@@ -512,6 +604,30 @@ struct HistoryView: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
                 .padding(.top, 6)
+            } else if coordinator.currentProcessedFilter == .unprocessed,
+                      coordinator.processedCount(for: .all) > 0 {
+                Image(systemName: "tray")
+                    .font(.system(size: 28))
+                    .foregroundStyle(.tertiary)
+                    .padding(.bottom, 4)
+                Text("Inbox zero")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Text("Captures you haven't marked as processed appear here")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.tertiary)
+            } else if coordinator.currentProcessedFilter == .processed,
+                      coordinator.processedCount(for: .all) > 0 {
+                Image(systemName: "checkmark.circle")
+                    .font(.system(size: 28))
+                    .foregroundStyle(.tertiary)
+                    .padding(.bottom, 4)
+                Text("Nothing processed yet")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Text("Press ⌘D on a selected capture to mark it as processed")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.tertiary)
             } else {
                 Image(systemName: "clock.arrow.circlepath")
                     .font(.system(size: 28))
@@ -535,7 +651,7 @@ struct HistoryView: View {
         HStack(spacing: 6) {
             let itemCount = coordinator.currentFilter == .collections
                 ? coordinator.collections.count
-                : coordinator.entries.count + (coordinator.currentFilter == .all ? coordinator.collections.count : 0)
+                : coordinator.entries.count + (showsCollectionsSection ? coordinator.collections.count : 0)
             Text("\(itemCount) items")
                 .font(.system(size: 11))
                 .foregroundStyle(.tertiary)
@@ -551,9 +667,16 @@ struct HistoryView: View {
             Spacer()
 
             let retention = HistoryRetention(rawValue: coordinator.settings.historyRetention) ?? .oneMonth
-            Text("Keeping \(retention.label.lowercased())")
-                .font(.system(size: 11))
-                .foregroundStyle(.quaternary)
+            Group {
+                if retention == .unlimited {
+                    Text("Keeping \(retention.label.lowercased())")
+                } else {
+                    // Retention never removes Inbox captures, so say which captures it applies to.
+                    Text("Keeping processed captures \(retention.label.lowercased())")
+                }
+            }
+            .font(.system(size: 11))
+            .foregroundStyle(.quaternary)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 5)
