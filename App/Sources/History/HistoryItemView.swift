@@ -12,6 +12,9 @@ struct HistoryItemView: View {
     var onRemoveFromCollection: (() -> Void)? = nil
     var onMoveEarlier: (() -> Void)? = nil
     var onMoveLater: (() -> Void)? = nil
+    /// Marks this entry (or the selection it belongs to) processed or unprocessed.
+    /// `nil` hides the processed toggle, e.g. inside a PDF collection.
+    var onSetProcessed: ((Bool) -> Void)? = nil
     @State private var isHovered = false
     @State private var thumbnailImage: NSImage?
 
@@ -53,6 +56,9 @@ struct HistoryItemView: View {
                 return name
             }
             return String(localized: "PDF Page")
+        }
+        if let breadcrumb = entry.contextBreadcrumb, !breadcrumb.isEmpty {
+            return breadcrumb
         }
         if let name = entry.sourceAppName, !name.isEmpty {
             return name
@@ -140,8 +146,16 @@ struct HistoryItemView: View {
                         .font(.system(size: 11.5, weight: .medium))
                         .lineLimit(1)
                         .truncationMode(.tail)
+                        .help(displayName)
 
                     Spacer()
+
+                    if entry.isProcessed {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 9))
+                            .foregroundStyle(.green.opacity(0.75))
+                            .help(String(localized: "Processed"))
+                    }
 
                     // Persistent cloud indicator when URL is saved
                     if entry.cloudURL != nil {
@@ -224,6 +238,15 @@ struct HistoryItemView: View {
                     .help(String(localized: "Remove from PDF Collection"))
             } else {
                 cloudActionButton
+            }
+
+            if let onSetProcessed {
+                actionButton(entry.isProcessed ? "tray.and.arrow.down" : "checkmark.circle") {
+                    onSetProcessed(!entry.isProcessed)
+                }
+                .help(entry.isProcessed
+                    ? String(localized: "Move Back to Inbox")
+                    : String(localized: "Mark as Processed"))
             }
         }
     }
@@ -375,6 +398,12 @@ struct HistoryItemView: View {
 
     @ViewBuilder
     private var contextMenu: some View {
+        if let onSetProcessed {
+            Button(entry.isProcessed ? "Mark as Unprocessed" : "Mark as Processed") {
+                onSetProcessed(!entry.isProcessed)
+            }
+            Divider()
+        }
         Button("Copy to Clipboard") { coordinator.copyToClipboard(entry) }
         Button("Save to...") { coordinator.saveToFile(entry) }
         Button("Edit") { coordinator.editEntry(entry) }

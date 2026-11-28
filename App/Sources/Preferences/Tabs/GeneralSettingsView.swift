@@ -88,7 +88,11 @@ struct GeneralSettingsView: View {
                             .toggleStyle(.switch)
                             .controlSize(.small)
                     }
-                    SettingRow(label: "Keep History", sublabel: "Auto-delete older captures", showDivider: true) {
+                    SettingRow(
+                        label: "Keep History",
+                        sublabel: "Auto-delete older processed captures; the Inbox is kept",
+                        showDivider: true
+                    ) {
                         Picker("", selection: $viewModel.historyRetention) {
                             Text("1 Week").tag("oneWeek")
                             Text("2 Weeks").tag("twoWeeks")
@@ -96,6 +100,24 @@ struct GeneralSettingsView: View {
                             Text("Unlimited").tag("unlimited")
                         }
                         .frame(width: 130)
+                    }
+                    SettingRow(
+                        label: "Tag Saved Files",
+                        sublabel: "Add Finder tags (Unprocessed/Processed, source app) and a Where from",
+                        showDivider: true
+                    ) {
+                        Toggle("", isOn: $viewModel.finderMetadataEnabled)
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                    }
+                    SettingRow(
+                        label: "Record Browser URL",
+                        sublabel: "Ask Safari, Chrome, or Arc for the page URL; macOS asks for Automation access",
+                        showDivider: true
+                    ) {
+                        Toggle("", isOn: $viewModel.browserPageURLCaptureEnabled)
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
                     }
                 }
             }
