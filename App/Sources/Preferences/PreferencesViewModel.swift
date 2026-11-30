@@ -563,6 +563,8 @@ final class PreferencesViewModel {
         set {
             withMutation(keyPath: \.quickAccessPosition) {
                 settings.quickAccessPosition = newValue
+                // Picking a corner is a request to put the stack there, so forget where it was dragged.
+                settings.quickAccessStackOrigin = nil
             }
         }
     }

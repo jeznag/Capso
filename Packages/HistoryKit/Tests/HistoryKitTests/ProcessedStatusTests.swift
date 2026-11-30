@@ -82,6 +82,20 @@ struct ProcessedStatusTests {
         #expect(try store.markProcessed(ids: []) == 0)
     }
 
+    @Test("entries can be fetched by ID for Quick Access to mark them processed")
+    func fetchEntriesByID() throws {
+        let directory = try Self.makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try HistoryStore(directory: directory)
+
+        let wanted = Self.makeEntry()
+        let other = Self.makeEntry()
+        try [wanted, other].forEach(store.insert)
+
+        #expect(try store.fetchEntries(ids: [wanted.id, UUID()]).map(\.id) == [wanted.id])
+        #expect(try store.fetchEntries(ids: []).isEmpty)
+    }
+
     @Test("PDF pages are not counted in the Inbox")
     func pdfPagesAreExcludedFromProcessedCounts() throws {
         let directory = try Self.makeTemporaryDirectory()

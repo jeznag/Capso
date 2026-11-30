@@ -42,10 +42,13 @@ final class QuickAccessWindowPresentationTests: XCTestCase {
         }
 
         XCTAssertTrue(window.styleMask.contains(.nonactivatingPanel))
-        XCTAssertEqual(window.level, .floating)
+        // Above Focus Bear's full-screen routine window (level 999).
+        XCTAssertEqual(window.level, .screenSaver)
         XCTAssertFalse(window.hidesOnDeactivate)
+        XCTAssertFalse(window.isMovableByWindowBackground)
         XCTAssertTrue(window.collectionBehavior.contains(.canJoinAllSpaces))
         XCTAssertTrue(window.collectionBehavior.contains(.fullScreenAuxiliary))
+        XCTAssertTrue(window.collectionBehavior.contains(.stationary))
     }
 
     func testShowPresentsVisibleKeyWindow() throws {

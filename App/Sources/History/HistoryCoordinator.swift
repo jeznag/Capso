@@ -895,6 +895,16 @@ final class HistoryCoordinator {
         }
     }
 
+    /// Marks captures processed by ID, for callers such as Quick Access that hold no `HistoryEntry`.
+    func setProcessed(_ isProcessed: Bool, entryIDs: [UUID]) {
+        guard let store else { return }
+        do {
+            setProcessed(isProcessed, for: try store.fetchEntries(ids: entryIDs))
+        } catch {
+            print("Failed to load entries to update processed status: \(error)")
+        }
+    }
+
     func processedCount(for filter: HistoryProcessedFilter) -> Int {
         guard let store else { return 0 }
         return (try? store.count(processed: filter)) ?? 0

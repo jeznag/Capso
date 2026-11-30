@@ -9,6 +9,13 @@ import ShareKit
 final class QuickAccessWindow: NSPanel {
     private static let cornerRadius: CGFloat = 14
     private static let dismissalEdgeInset: CGFloat = 8
+    static let cardSize = CGSize(width: 288, height: 200)
+    /// Focus Bear's routine and break screens float at level 999 and its overlays as high as 1499
+    /// (`assistiveTechHigh - 1`). `.screenSaver` (1000) is the lowest level above the full-screen
+    /// routine, and it matches Capso's own capture overlay, which is ordered in after the cards
+    /// and so still covers them while a new selection is made.
+    static let windowLevel: NSWindow.Level = .screenSaver
+    static let spaceBehavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
 
     override var canBecomeKey: Bool { true }
 
@@ -21,6 +28,9 @@ final class QuickAccessWindow: NSPanel {
     var onPin: (() -> Void)?
     var onPreview: (() -> Void)?
     var onClose: (() -> Void)?
+    var onMarkProcessed: (() -> Void)?
+    var onToggleStack: (() -> Void)?
+    var onStackDrag: ((QuickAccessStackDrag) -> Void)?
     var onDismissedUnused: (() -> Void)?
     /// Called with the public URL string when a cloud upload succeeds.
     var onUploadSucceeded: ((String) -> Void)?
@@ -35,6 +45,7 @@ final class QuickAccessWindow: NSPanel {
     private let transitionImage: NSImage
     /// The screen this preview is anchored to (where the capture originated).
     let targetScreen: NSScreen
+    let stackRole = QuickAccessCardStackRole()
 
     init(
         result: CaptureResult,
@@ -70,14 +81,11 @@ final class QuickAccessWindow: NSPanel {
             height: thumbnail.height
         ))
 
-        let windowWidth: CGFloat = 288
-        let windowHeight: CGFloat = 200
-
         let contentRect = QuickAccessStackGeometry.frame(
             position: settings.quickAccessPosition,
             screenFrame: targetScreen.frame,
             visibleFrame: targetScreen.visibleFrame,
-            windowSize: CGSize(width: windowWidth, height: windowHeight),
+            windowSize: Self.cardSize,
             stackIndex: 0,
             stackCount: 1
         )
@@ -89,12 +97,13 @@ final class QuickAccessWindow: NSPanel {
             defer: false
         )
 
-        self.level = .floating
+        self.level = Self.windowLevel
         self.isOpaque = false
         self.backgroundColor = .clear
         self.hasShadow = false
-        self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
-        self.isMovableByWindowBackground = true
+        self.collectionBehavior = Self.spaceBehavior
+        // Dragging the thumbnail moves the whole pile; moving one card alone would split it.
+        self.isMovableByWindowBackground = false
         self.animationBehavior = .utilityWindow
         self.hidesOnDeactivate = false
 
@@ -127,6 +136,10 @@ final class QuickAccessWindow: NSPanel {
             onDragStarted: { [weak self] in self?.hideDuringExternalDrag() },
             onDragEnded:   { [weak self] dropped in self?.finishExternalDrag(dropped: dropped) },
             onHoverChanged: { [weak self] hovering in self?.hoverChanged(hovering) },
+            stackRole: stackRole,
+            onToggleStack: { [weak self] in self?.onToggleStack?() },
+            onStackDrag: { [weak self] drag in self?.onStackDrag?(drag) },
+            onMarkProcessed: { [weak self] in self?.onMarkProcessed?() },
             onClose:     { [weak self] in self?.onClose?() }
         )
 
@@ -392,18 +405,10 @@ final class QuickAccessWindow: NSPanel {
         })
     }
 
-    /// Reposition this window within a stack, centering the group when requested.
-    func repositionForStack(index: Int, count: Int, animated: Bool = true) {
+    /// Move this card to its place in the pile or the expanded row.
+    func moveToStackFrame(_ newFrame: NSRect, animated: Bool) {
         guard !isClosing else { return }
         anchoredPosition = settings.quickAccessPosition
-        let newFrame = QuickAccessStackGeometry.frame(
-            position: anchoredPosition,
-            screenFrame: targetScreen.frame,
-            visibleFrame: targetScreen.visibleFrame,
-            windowSize: frame.size,
-            stackIndex: index,
-            stackCount: count
-        )
 
         if animated {
             NSAnimationContext.runAnimationGroup { ctx in
@@ -437,6 +442,10 @@ final class QuickAccessWindow: NSPanel {
     }
 }
 
+extension QuickAccessWindow: Identifiable {
+    nonisolated var id: ObjectIdentifier { ObjectIdentifier(self) }
+}
+
 @MainActor
 private final class QuickAccessTransitionWindow: NSPanel {
     private let imageView: NSImageView
@@ -459,11 +468,11 @@ private final class QuickAccessTransitionWindow: NSPanel {
             defer: false
         )
 
-        level = .floating
+        level = QuickAccessWindow.windowLevel
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        collectionBehavior = QuickAccessWindow.spaceBehavior
         hidesOnDeactivate = false
         contentView = imageView
     }

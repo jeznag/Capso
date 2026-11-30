@@ -16,13 +16,10 @@ final class CaptureCoordinator {
     private var overlayWindows: [CaptureOverlayWindow] = []
     private var isSelectionFlowStarting = false
     private var pendingSelectionWorkItem: DispatchWorkItem?
-    /// Stack of active preview windows:
-    /// - `[0]` is the OLDEST preview, anchored at the bottom-left primary slot
-    /// - `[N]` is the NEWEST preview, sitting at the top of the visual stack
-    /// - New captures append to the end, growing the stack upward
-    /// - When the stack overflows, `[0]` (the oldest) slides off-screen to
-    ///   the left and the rest shift down one slot
-    private var quickAccessWindows: [QuickAccessWindow] = []
+    /// The pile of active previews. The newest card sits on top; when the pile
+    /// overflows, the oldest (bottom) card slides off-screen to the left.
+    private let quickAccessStack: QuickAccessStackController
+    private var quickAccessWindows: [QuickAccessWindow] { quickAccessStack.windows }
     /// Brings back the last Quick Access screenshot that was closed, timed out or pushed out of the stack.
     /// ponytail: only the last one, so at most one extra screenshot is kept in memory.
     private var reopenLastClosedQuickAccess: (() -> Void)?
@@ -103,6 +100,7 @@ final class CaptureCoordinator {
 
     init(settings: AppSettings) {
         self.settings = settings
+        self.quickAccessStack = QuickAccessStackController(settings: settings)
     }
 
     private func rememberSourceApplication() {
@@ -1840,11 +1838,10 @@ final class CaptureCoordinator {
         animationSourceFrame: NSRect? = nil,
         context: CaptureContext? = nil
     ) -> QuickAccessWindow {
-        // If the stack is full, evict the oldest (the one anchored at the
-        // bottom slot) with a slide-off-left animation. The remaining
-        // previews will slide down one slot as part of the restack below.
-        while quickAccessWindows.count >= maxQuickAccessStackSize {
-            let oldest = quickAccessWindows.removeFirst()
+        // If the pile is full, evict the oldest (bottom) card with a
+        // slide-off-left animation; the rest of the pile closes up.
+        while quickAccessWindows.count >= maxQuickAccessStackSize,
+              let oldest = quickAccessStack.removeOldest() {
             oldest.onDismissedUnused?()
             oldest.slideOffLeftAndClose()
         }
@@ -1966,9 +1963,19 @@ final class CaptureCoordinator {
             window.onDismissedUnused?()
             self.dismissQuickAccessWindow(window)
         }
+        window.onMarkProcessed = { [weak self, weak window] in
+            guard let self, let window else { return }
+            self.historyCoordinator?.setProcessed(true, entryIDs: [entryID])
+            self.dismissQuickAccessWindow(window)
+        }
+        window.onToggleStack = { [weak self] in
+            self?.quickAccessStack.toggleExpanded()
+        }
+        window.onStackDrag = { [weak self] drag in
+            self?.quickAccessStack.handleDrag(drag)
+        }
 
-        quickAccessWindows.append(window)
-        restackQuickAccessWindows(excluding: window)
+        quickAccessStack.add(window)
         window.show(from: animationSourceFrame)
         return window
     }
@@ -1981,9 +1988,7 @@ final class CaptureCoordinator {
     }
 
     func closeAllQuickAccess() {
-        let windows = quickAccessWindows
-        quickAccessWindows = []
-        windows.forEach { $0.close() }
+        quickAccessStack.removeAll().forEach { $0.close() }
     }
 
     func reopenQuickAccess() {
@@ -2003,38 +2008,10 @@ final class CaptureCoordinator {
         previewWindow.show()
     }
 
-    /// Remove a specific preview from the stack and close it, then slide the
-    /// remaining previews on the same screen down to collapse the gap.
+    /// Remove a specific preview from the pile and close it; the rest close the gap.
     private func dismissQuickAccessWindow(_ window: QuickAccessWindow) {
-        guard let idx = quickAccessWindows.firstIndex(where: { $0 === window }) else {
-            return
-        }
-        quickAccessWindows.remove(at: idx)
+        guard quickAccessStack.remove(window) else { return }
         window.close()
-        restackQuickAccessWindows()
-    }
-
-    /// Reposition all preview windows using per-screen stacking: windows on
-    /// the same screen share a stack (index 0 at the bottom, 1 above it, …),
-    /// independent of windows on other screens.
-    ///
-    /// - Parameter skipAnimation: A window to position without animation
-    ///   (used for the newly-created preview so it appears at the correct
-    ///   slot immediately before its show() fade-in).
-    private func restackQuickAccessWindows(excluding skipAnimation: QuickAccessWindow? = nil) {
-        // Group windows by their target screen's displayID, preserving order
-        // (oldest → newest within each group) so the oldest sits at index 0.
-        var perScreen: [CGDirectDisplayID: [QuickAccessWindow]] = [:]
-        for win in quickAccessWindows {
-            let id = win.targetScreen.displayID
-            perScreen[id, default: []].append(win)
-        }
-        for (_, windows) in perScreen {
-            for (i, win) in windows.enumerated() {
-                let animated = (win !== skipAnimation)
-                win.repositionForStack(index: i, count: windows.count, animated: animated)
-            }
-        }
     }
 
     private func openAnnotationEditor(

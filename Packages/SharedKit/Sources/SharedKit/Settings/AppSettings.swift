@@ -523,6 +523,31 @@ public final class AppSettings: @unchecked Sendable {
         set { defaults.set(newValue.rawValue, forKey: "quickAccessPosition") }
     }
 
+    private static let quickAccessStackOriginKey = "quickAccessStackOrigin"
+    private static let pointXKey = "x"
+    private static let pointYKey = "y"
+
+    /// Where the user dragged the Quick Access stack (the newest card's origin, in screen
+    /// coordinates). `nil` places it at `quickAccessPosition`.
+    public var quickAccessStackOrigin: CGPoint? {
+        get {
+            guard let stored = defaults.dictionary(forKey: Self.quickAccessStackOriginKey),
+                  let x = stored[Self.pointXKey] as? Double,
+                  let y = stored[Self.pointYKey] as? Double else { return nil }
+            return CGPoint(x: x, y: y)
+        }
+        set {
+            guard let newValue else {
+                defaults.removeObject(forKey: Self.quickAccessStackOriginKey)
+                return
+            }
+            defaults.set(
+                [Self.pointXKey: Double(newValue.x), Self.pointYKey: Double(newValue.y)],
+                forKey: Self.quickAccessStackOriginKey
+            )
+        }
+    }
+
     /// Close the preview once its file has been dropped into another app. Default `true`.
     public var quickAccessCloseAfterDrag: Bool {
         get { defaults.object(forKey: "quickAccessCloseAfterDrag") as? Bool ?? true }

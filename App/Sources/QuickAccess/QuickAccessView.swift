@@ -31,6 +31,10 @@ struct QuickAccessView: View {
     let onDragStarted: () -> Void
     let onDragEnded: (Bool) -> Void
     let onHoverChanged: (Bool) -> Void
+    let stackRole: QuickAccessCardStackRole
+    let onToggleStack: () -> Void
+    let onStackDrag: (QuickAccessStackDrag) -> Void
+    let onMarkProcessed: () -> Void
     let onClose: () -> Void
 
     @State private var isHovering = false
@@ -138,26 +142,90 @@ struct QuickAccessView: View {
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .stroke(Color.primary.opacity(0.12), lineWidth: 0.5)
                 )
-                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .onTapGesture(count: 2, perform: onPreview)
-                .help("Double-click to preview")
                 .accessibilityLabel(Text("Screenshot preview"))
                 .accessibilityHint(Text("Double-click to enlarge preview"))
-
-            if isRevealed {
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.primary.opacity(0.78))
-                        .frame(width: 24, height: 24)
-                        .background(.regularMaterial, in: Circle())
-                        .overlay(Circle().stroke(Color.primary.opacity(0.10), lineWidth: 0.5))
+                .accessibilityAction(.default, onPreview)
+                .overlay {
+                    QuickAccessStackHandle(
+                        onClick: toggleStackIfStacked,
+                        onDoubleClick: onPreview,
+                        onDrag: onStackDrag
+                    )
+                    .accessibilityHidden(true)
                 }
-                .buttonStyle(.plain)
-                .padding(7)
-                .transition(.opacity)
-                .help("Close")
+                .help(Text(thumbnailHelp))
+
+            HStack(spacing: 6) {
+                HoldToProcessButton(onConfirmed: onMarkProcessed)
+                if isRevealed {
+                    closeButton
+                }
             }
+            .padding(7)
+        }
+        .overlay(alignment: .topLeading) {
+            stackControl
+                .padding(7)
+        }
+    }
+
+    private var closeButton: some View {
+        Button(action: onClose) {
+            Image(systemName: "xmark")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(.primary.opacity(0.78))
+                .frame(width: 24, height: 24)
+                .background(.regularMaterial, in: Circle())
+                .overlay(Circle().stroke(Color.primary.opacity(0.10), lineWidth: 0.5))
+        }
+        .buttonStyle(.plain)
+        .transition(.opacity)
+        .help("Close")
+    }
+
+    // MARK: - Stack
+
+    private var thumbnailHelp: String {
+        stackRole.showsStackBadge
+            ? String(localized: "Click to show all screenshots. Drag to move the stack. Double-click to preview.")
+            : String(localized: "Drag to move. Double-click to preview.")
+    }
+
+    private func toggleStackIfStacked() {
+        guard stackRole.stackCount > 1 else { return }
+        onToggleStack()
+    }
+
+    @ViewBuilder
+    private var stackControl: some View {
+        if stackRole.showsStackBadge {
+            Button(action: onToggleStack) {
+                HStack(spacing: 4) {
+                    Image(systemName: "square.stack.3d.up.fill")
+                    Text(stackRole.stackCount, format: .number)
+                }
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 8)
+                .frame(height: 24)
+                .background(Color.accentColor, in: Capsule())
+                .overlay(Capsule().stroke(Color.white.opacity(0.25), lineWidth: 0.5))
+            }
+            .buttonStyle(.plain)
+            .help(Text("Show all \(stackRole.stackCount) screenshots"))
+            .accessibilityLabel(Text("Expand stack of \(stackRole.stackCount) screenshots"))
+        } else if stackRole.showsCollapseButton {
+            Button(action: onToggleStack) {
+                Image(systemName: "arrow.down.right.and.arrow.up.left")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.primary.opacity(0.78))
+                    .frame(width: 24, height: 24)
+                    .background(.regularMaterial, in: Circle())
+                    .overlay(Circle().stroke(Color.primary.opacity(0.10), lineWidth: 0.5))
+            }
+            .buttonStyle(.plain)
+            .help(Text("Collapse stack"))
+            .accessibilityLabel(Text("Collapse Stack"))
         }
     }
 

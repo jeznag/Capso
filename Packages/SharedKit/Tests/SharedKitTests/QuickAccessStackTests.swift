@@ -1,0 +1,295 @@
+import CoreGraphics
+import Foundation
+import Testing
+@testable import SharedKit
+
+private struct Card: Identifiable, Equatable {
+    let id: Int
+}
+
+@Suite("QuickAccessStackState")
+struct QuickAccessStackStateTests {
+    @Test("Cards stack oldest first and ignore duplicates")
+    func addKeepsCaptureOrder() {
+        var stack = QuickAccessStackState<Card>()
+        stack.add(Card(id: 1))
+        stack.add(Card(id: 2))
+        stack.add(Card(id: 1))
+
+        #expect(stack.cards == [Card(id: 1), Card(id: 2)])
+        #expect(stack.isStacked)
+    }
+
+    @Test("A single card cannot be expanded")
+    func singleCardStaysCollapsed() {
+        var stack = QuickAccessStackState<Card>()
+        stack.add(Card(id: 1))
+        stack.toggleExpanded()
+
+        #expect(!stack.isExpanded)
+    }
+
+    @Test("Toggling expands a pile and collapses it again")
+    func toggleExpandsAndCollapses() {
+        var stack = QuickAccessStackState<Card>()
+        stack.add(Card(id: 1))
+        stack.add(Card(id: 2))
+
+        stack.toggleExpanded()
+        #expect(stack.isExpanded)
+        stack.toggleExpanded()
+        #expect(!stack.isExpanded)
+    }
+
+    @Test("Marking a card processed removes it and collapses the last remaining card")
+    func processedCardLeavesTheStack() {
+        var stack = QuickAccessStackState<Card>()
+        stack.add(Card(id: 1))
+        stack.add(Card(id: 2))
+        stack.toggleExpanded()
+
+        let removed = stack.remove(id: 2)
+        let removedAgain = stack.remove(id: 2)
+
+        #expect(removed)
+        #expect(!removedAgain)
+        #expect(stack.cards == [Card(id: 1)])
+        #expect(!stack.isExpanded)
+    }
+
+    @Test("Removing one card from a larger pile keeps it expanded")
+    func removalKeepsLargerPileExpanded() {
+        var stack = QuickAccessStackState<Card>()
+        (1...3).forEach { stack.add(Card(id: $0)) }
+        stack.toggleExpanded()
+
+        stack.remove(id: 2)
+
+        #expect(stack.isExpanded)
+        #expect(stack.cards == [Card(id: 1), Card(id: 3)])
+    }
+
+    @Test("Eviction removes the oldest card")
+    func removeOldestEvictsBottomOfPile() {
+        var stack = QuickAccessStackState<Card>()
+        (1...3).forEach { stack.add(Card(id: $0)) }
+
+        let evicted = stack.removeOldest()
+
+        #expect(evicted == Card(id: 1))
+        #expect(stack.cards == [Card(id: 2), Card(id: 3)])
+    }
+
+    @Test("Removing everything empties and collapses the stack")
+    func removeAllEmptiesStack() {
+        var stack = QuickAccessStackState<Card>()
+        (1...3).forEach { stack.add(Card(id: $0)) }
+        stack.toggleExpanded()
+
+        let removed = stack.removeAll()
+
+        #expect(removed.count == 3)
+        #expect(stack.isEmpty)
+        #expect(!stack.isExpanded)
+    }
+}
+
+@Suite("QuickAccessStackLayout")
+struct QuickAccessStackLayoutTests {
+    private let visibleFrame = CGRect(x: 0, y: 40, width: 1440, height: 860)
+    private let cardSize = CGSize(width: 288, height: 200)
+
+    @Test("A collapsed pile keeps the newest card at the origin with older cards peeking out behind")
+    func collapsedPilePeeksOut() {
+        let origin = CGPoint(x: 100, y: 100)
+        let frames = QuickAccessStackLayout.frames(
+            cardCount: 4,
+            cardSize: cardSize,
+            topCardOrigin: origin,
+            isExpanded: false,
+            visibleFrame: visibleFrame
+        )
+
+        #expect(frames.last?.origin == origin)
+        #expect(frames[2].origin == CGPoint(x: 106, y: 106))
+        // Deeper cards hide behind the deepest visible one.
+        #expect(frames[0].origin == CGPoint(x: 112, y: 112))
+        #expect(frames[1].origin == CGPoint(x: 112, y: 112))
+    }
+
+    @Test("Expanding near the left edge unfurls the row to the right")
+    func expandsRightFromLeftEdge() {
+        let origin = CGPoint(x: 16, y: 56)
+        let frames = QuickAccessStackLayout.frames(
+            cardCount: 3,
+            cardSize: cardSize,
+            topCardOrigin: origin,
+            isExpanded: true,
+            visibleFrame: visibleFrame
+        )
+
+        #expect(frames.map(\.minY).allSatisfy { $0 == origin.y })
+        #expect(frames[2].origin == origin)
+        #expect(frames[1].minX == origin.x + cardSize.width + QuickAccessStackLayout.expandedSpacing)
+        #expect(frames[0].minX == origin.x + 2 * (cardSize.width + QuickAccessStackLayout.expandedSpacing))
+    }
+
+    @Test("Expanding near the right edge unfurls the row to the left")
+    func expandsLeftFromRightEdge() {
+        let origin = CGPoint(x: visibleFrame.maxX - cardSize.width - 16, y: 56)
+        let frames = QuickAccessStackLayout.frames(
+            cardCount: 2,
+            cardSize: cardSize,
+            topCardOrigin: origin,
+            isExpanded: true,
+            visibleFrame: visibleFrame
+        )
+
+        #expect(frames[1].origin == origin)
+        #expect(frames[0].maxX < origin.x)
+    }
+
+    @Test("A row too wide for the screen overlaps its cards instead of leaving the screen")
+    func crowdedRowStaysOnScreen() {
+        let narrowFrame = CGRect(x: 0, y: 0, width: 800, height: 600)
+        let origin = CGPoint(x: 0, y: 0)
+        let frames = QuickAccessStackLayout.frames(
+            cardCount: 5,
+            cardSize: cardSize,
+            topCardOrigin: origin,
+            isExpanded: true,
+            visibleFrame: narrowFrame
+        )
+
+        #expect(frames.allSatisfy { $0.maxX <= narrowFrame.maxX })
+        #expect(frames[0].maxX == narrowFrame.maxX)
+    }
+
+    @Test("A pile dragged past the screen edge is pulled back fully on screen")
+    func clampKeepsPileOnScreen() {
+        let clamped = QuickAccessStackLayout.clampedTopCardOrigin(
+            CGPoint(x: 1400, y: -50),
+            cardSize: cardSize,
+            cardCount: 3,
+            visibleFrame: visibleFrame
+        )
+
+        let pileExtent = CGFloat(QuickAccessStackLayout.maxVisiblePileDepth) * QuickAccessStackLayout.pileOffset
+        #expect(clamped.x == visibleFrame.maxX - cardSize.width - pileExtent)
+        #expect(clamped.y == visibleFrame.minY)
+    }
+
+    @Test("A pile already on screen is left where the user put it")
+    func clampLeavesOnScreenPileAlone() {
+        let origin = CGPoint(x: 600, y: 300)
+        let clamped = QuickAccessStackLayout.clampedTopCardOrigin(
+            origin,
+            cardSize: cardSize,
+            cardCount: 5,
+            visibleFrame: visibleFrame
+        )
+
+        #expect(clamped == origin)
+    }
+}
+
+@Suite("HoldToConfirm")
+struct HoldToConfirmTests {
+    private let start = Date(timeIntervalSinceReferenceDate: 1_000)
+
+    @Test("Marking processed needs a 1.5 second hold")
+    func markProcessedDuration() {
+        #expect(HoldToConfirm().requiredDuration == 1.5)
+    }
+
+    @Test("Releasing early cancels")
+    func earlyReleaseCancels() {
+        var hold = HoldToConfirm()
+        hold.press(at: start)
+
+        #expect(hold.progress(at: start.addingTimeInterval(0.75)) == 0.5)
+        let confirmed = hold.release(at: start.addingTimeInterval(1.49))
+
+        #expect(!confirmed)
+        #expect(!hold.isPressing)
+    }
+
+    @Test("Holding for the full duration confirms")
+    func fullHoldConfirms() {
+        var hold = HoldToConfirm()
+        hold.press(at: start)
+
+        #expect(hold.isComplete(at: start.addingTimeInterval(1.5)))
+        let confirmed = hold.release(at: start.addingTimeInterval(1.6))
+        #expect(confirmed)
+    }
+
+    @Test("Key repeat does not restart the hold")
+    func repeatedPressKeepsOriginalStart() {
+        var hold = HoldToConfirm()
+        hold.press(at: start)
+        hold.press(at: start.addingTimeInterval(1))
+
+        #expect(hold.isComplete(at: start.addingTimeInterval(1.5)))
+    }
+
+    @Test("Progress is zero when not pressing and capped at one")
+    func progressBounds() {
+        var hold = HoldToConfirm()
+        #expect(hold.progress(at: start) == 0)
+        #expect(!hold.isComplete(at: start))
+
+        hold.press(at: start)
+        #expect(hold.progress(at: start.addingTimeInterval(10)) == 1)
+
+        hold.cancel()
+        #expect(hold.progress(at: start.addingTimeInterval(10)) == 0)
+    }
+
+    @Test("Assistive technology confirms with a second activation inside the window")
+    func repeatToConfirm() {
+        var confirmation = RepeatToConfirm()
+
+        let first = confirmation.activate(at: start)
+        let second = confirmation.activate(at: start.addingTimeInterval(2))
+        // The confirmation consumed the arming, so the next activation arms again.
+        let third = confirmation.activate(at: start.addingTimeInterval(3))
+
+        #expect(!first)
+        #expect(second)
+        #expect(!third)
+    }
+
+    @Test("A second activation after the window only re-arms")
+    func lateRepeatReArms() {
+        var confirmation = RepeatToConfirm()
+
+        let first = confirmation.activate(at: start)
+        let late = confirmation.activate(at: start.addingTimeInterval(6))
+        let confirmed = confirmation.activate(at: start.addingTimeInterval(7))
+
+        #expect(!first)
+        #expect(!late)
+        #expect(confirmed)
+    }
+}
+
+@Suite("AppSettings Quick Access stack origin")
+struct QuickAccessStackOriginSettingsTests {
+    @Test("The dragged stack origin persists and can be cleared")
+    func stackOriginPersists() {
+        let suite = "test.quickAccessStackOrigin"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let settings = AppSettings(defaults: defaults)
+        #expect(settings.quickAccessStackOrigin == nil)
+
+        settings.quickAccessStackOrigin = CGPoint(x: 320.5, y: 48)
+        #expect(AppSettings(defaults: defaults).quickAccessStackOrigin == CGPoint(x: 320.5, y: 48))
+
+        settings.quickAccessStackOrigin = nil
+        #expect(AppSettings(defaults: defaults).quickAccessStackOrigin == nil)
+    }
+}
