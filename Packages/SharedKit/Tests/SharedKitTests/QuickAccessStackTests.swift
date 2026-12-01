@@ -320,9 +320,9 @@ struct QuickAccessStackLayoutTests {
 struct HoldToConfirmTests {
     private let start = Date(timeIntervalSinceReferenceDate: 1_000)
 
-    @Test("Marking processed needs a 1.5 second hold")
+    @Test("Marking processed needs a 0.7 second hold")
     func markProcessedDuration() {
-        #expect(HoldToConfirm().requiredDuration == 1.5)
+        #expect(HoldToConfirm().requiredDuration == 0.7)
     }
 
     @Test("Releasing early cancels")
@@ -330,8 +330,8 @@ struct HoldToConfirmTests {
         var hold = HoldToConfirm()
         hold.press(at: start)
 
-        #expect(hold.progress(at: start.addingTimeInterval(0.75)) == 0.5)
-        let confirmed = hold.release(at: start.addingTimeInterval(1.49))
+        #expect(abs(hold.progress(at: start.addingTimeInterval(0.35)) - 0.5) < 0.0001)
+        let confirmed = hold.release(at: start.addingTimeInterval(0.69))
 
         #expect(!confirmed)
         #expect(!hold.isPressing)
@@ -342,8 +342,8 @@ struct HoldToConfirmTests {
         var hold = HoldToConfirm()
         hold.press(at: start)
 
-        #expect(hold.isComplete(at: start.addingTimeInterval(1.5)))
-        let confirmed = hold.release(at: start.addingTimeInterval(1.6))
+        #expect(hold.isComplete(at: start.addingTimeInterval(0.7)))
+        let confirmed = hold.release(at: start.addingTimeInterval(0.8))
         #expect(confirmed)
     }
 
@@ -351,9 +351,9 @@ struct HoldToConfirmTests {
     func repeatedPressKeepsOriginalStart() {
         var hold = HoldToConfirm()
         hold.press(at: start)
-        hold.press(at: start.addingTimeInterval(1))
+        hold.press(at: start.addingTimeInterval(0.5))
 
-        #expect(hold.isComplete(at: start.addingTimeInterval(1.5)))
+        #expect(hold.isComplete(at: start.addingTimeInterval(0.7)))
     }
 
     @Test("Progress is zero when not pressing and capped at one")

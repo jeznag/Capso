@@ -3,7 +3,8 @@ import Foundation
 /// A press that only counts once it has been held for `requiredDuration`, so a stray click
 /// cannot trigger an action that is awkward to undo (marking a screenshot processed).
 public struct HoldToConfirm: Sendable, Equatable {
-    public static let markProcessedDuration: TimeInterval = 1.5
+    /// Long enough that a click alone does not count; 1.5 s felt sluggish for something done often.
+    public static let markProcessedDuration: TimeInterval = 0.7
 
     public let requiredDuration: TimeInterval
     public private(set) var pressStartedAt: Date?
