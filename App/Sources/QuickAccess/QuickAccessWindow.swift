@@ -20,6 +20,20 @@ final class QuickAccessWindow: NSPanel {
 
     override var canBecomeKey: Bool { true }
 
+    private static let spaceKeyCode: UInt16 = 49
+
+    /// Space enlarges the screenshot, Quick Look style. The card only sees keys while it is key —
+    /// just after a capture, or once clicked — so it never takes Space from the app being typed in.
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, event.keyCode == Self.spaceKeyCode,
+           event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty,
+           let onQuickLook {
+            onQuickLook()
+            return
+        }
+        super.sendEvent(event)
+    }
+
     var onCopy: (() -> Void)?
     var onSave: (() -> Void)?
     var onSaveAs: (() -> Void)?
@@ -33,6 +47,7 @@ final class QuickAccessWindow: NSPanel {
     var onToggleStack: (() -> Void)?
     var onStackDrag: ((QuickAccessStackDrag) -> Void)?
     var onStackHoverChanged: ((Bool) -> Void)?
+    var onQuickLook: (() -> Void)?
     var onDismissedUnused: (() -> Void)?
     /// Called with the public URL string when a cloud upload succeeds.
     var onUploadSucceeded: ((String) -> Void)?
@@ -117,6 +132,7 @@ final class QuickAccessWindow: NSPanel {
             onTranslate: { [weak self] in self?.onTranslate?() },
             onPin:       { [weak self] in self?.onPin?() },
             onPreview:   { [weak self] in self?.onPreview?() },
+            onQuickLook: { [weak self] in self?.onQuickLook?() },
             onDragStarted: { [weak self] in self?.hideDuringExternalDrag() },
             onDragEnded:   { [weak self] dropped in self?.finishExternalDrag(dropped: dropped) },
             onHoverChanged: { [weak self] hovering in self?.hoverChanged(hovering) },

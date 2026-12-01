@@ -4,7 +4,7 @@ import SwiftUI
 import SharedKit
 
 /// Marks a capture processed only after a long press (`HoldToConfirm.markProcessedDuration`), with a ring that fills while held.
-/// Releasing early cancels. Space or Return held with keyboard focus works the same way;
+/// Releasing early cancels. Return held with keyboard focus works the same way;
 /// VoiceOver, which cannot hold, confirms by activating twice.
 struct HoldToProcessButton: View {
     let onConfirmed: () -> Void
@@ -15,7 +15,8 @@ struct HoldToProcessButton: View {
     @State private var isHovering = false
     @FocusState private var isFocused: Bool
 
-    private static let holdKeys: Set<KeyEquivalent> = [.space, .return]
+    /// Not Space: on a card, Space enlarges the screenshot.
+    private static let holdKeys: Set<KeyEquivalent> = [.return]
 
     var body: some View {
         TimelineView(.animation(paused: !hold.isPressing)) { context in

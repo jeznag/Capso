@@ -29,6 +29,7 @@ struct QuickAccessView: View {
     let onTranslate: () -> Void
     let onPin: () -> Void
     let onPreview: () -> Void
+    let onQuickLook: () -> Void
     let onDragStarted: () -> Void
     let onDragEnded: (Bool) -> Void
     let onHoverChanged: (Bool) -> Void
@@ -230,8 +231,9 @@ struct QuickAccessView: View {
                         .stroke(Color.primary.opacity(0.12), lineWidth: 0.5)
                 )
                 .accessibilityLabel(Text("Screenshot preview"))
-                .accessibilityHint(Text("Double-click to enlarge preview"))
+                .accessibilityHint(Text("Press Space to enlarge. Double-click to open it in a window."))
                 .accessibilityAction(.default, onPreview)
+                .accessibilityAction(named: Text("Enlarge"), onQuickLook)
                 .overlay {
                     QuickAccessStackHandle(
                         onClick: onToggleStack,

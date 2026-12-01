@@ -26,6 +26,9 @@ final class CaptureCoordinator {
     /// Maximum previews kept on-screen. Oldest is evicted when exceeded.
     private let maxQuickAccessStackSize = 5
     private var quickAccessPreviewWindow: QuickAccessPreviewWindow?
+    private var quickLookWindow: QuickAccessQuickLookWindow?
+    /// The card whose screenshot the Quick Look window shows.
+    private weak var quickLookCard: QuickAccessWindow?
     private(set) var annotationWindow: AnnotationEditorWindow?
     private var inlineAnnotationWindow: InlineAnnotationEditorWindow?
     private var allInOneToolbarWindow: CaptureAllInOneToolbarWindow?
@@ -1973,6 +1976,10 @@ final class CaptureCoordinator {
         window.onToggleStack = { [weak self] in
             self?.quickAccessStack.toggleExpanded()
         }
+        window.onQuickLook = { [weak self, weak window] in
+            guard let self, let window else { return }
+            self.toggleQuickLook(from: window)
+        }
         window.onStackDrag = { [weak self] drag in
             self?.quickAccessStack.handleDrag(drag)
         }
@@ -2001,6 +2008,50 @@ final class CaptureCoordinator {
         let reopen = reopenLastClosedQuickAccess
         reopenLastClosedQuickAccess = nil
         reopen?()
+    }
+
+    // MARK: - Quick Look
+
+    private func toggleQuickLook(from window: QuickAccessWindow) {
+        guard quickLookWindow == nil else {
+            closeQuickLook()
+            return
+        }
+        showQuickLook(for: quickAccessStack.hoveredWindow ?? window)
+    }
+
+    private func showQuickLook(for card: QuickAccessWindow) {
+        let quickLook = quickLookWindow ?? makeQuickLookWindow()
+        quickLookWindow = quickLook
+        quickLookCard = card
+        quickLook.show(card.capture.image, on: card.screen ?? card.targetScreen)
+    }
+
+    private func makeQuickLookWindow() -> QuickAccessQuickLookWindow {
+        let quickLook = QuickAccessQuickLookWindow()
+        quickLook.onDismiss = { [weak self] in self?.closeQuickLook() }
+        quickLook.onNavigate = { [weak self] step in self?.moveQuickLook(by: step) }
+        return quickLook
+    }
+
+    /// Arrows follow the cards as they are laid out: left to right across an open row, otherwise
+    /// newest first (the order the row unfurls in from a parked stack).
+    private func moveQuickLook(by step: Int) {
+        let cards = quickAccessStack.mode == .expanded
+            ? quickAccessWindows.sorted { $0.frame.minX < $1.frame.minX }
+            : quickAccessWindows.reversed()
+        guard let current = quickLookCard,
+              let index = cards.firstIndex(where: { $0 === current }) else { return }
+        let next = QuickAccessQuickLookLayout.index(movingFrom: index, by: step, count: cards.count)
+        guard next != index else { return }
+        showQuickLook(for: cards[next])
+    }
+
+    private func closeQuickLook() {
+        let quickLook = quickLookWindow
+        quickLookWindow = nil
+        quickLookCard = nil
+        quickLook?.close()
     }
 
     private func openQuickAccessPreview(_ result: CaptureResult, anchorScreen: NSScreen?) {

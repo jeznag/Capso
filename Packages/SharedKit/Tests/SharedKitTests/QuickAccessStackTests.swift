@@ -416,3 +416,40 @@ struct QuickAccessStackOriginSettingsTests {
         #expect(AppSettings(defaults: defaults).quickAccessStackOrigin == nil)
     }
 }
+
+@Suite("QuickAccessQuickLookLayout")
+struct QuickAccessQuickLookLayoutTests {
+    private let visibleFrame = CGRect(x: 0, y: 25, width: 1600, height: 875)
+
+    @Test("The preview fills 80% of the screen along its limiting side, centred")
+    func previewFitsEightyPercentCentred() {
+        let frame = QuickAccessQuickLookLayout.frame(
+            imagePixelSize: CGSize(width: 3200, height: 1000),
+            visibleFrame: visibleFrame
+        )
+
+        #expect(frame.width == 1280)
+        #expect(frame.height == 400)
+        #expect(abs(frame.midX - visibleFrame.midX) <= 1)
+        #expect(abs(frame.midY - visibleFrame.midY) <= 1)
+    }
+
+    @Test("A tall screenshot is limited by the screen height")
+    func tallScreenshotFitsHeight() {
+        let frame = QuickAccessQuickLookLayout.frame(
+            imagePixelSize: CGSize(width: 500, height: 2000),
+            visibleFrame: visibleFrame
+        )
+
+        #expect(frame.height == 700)
+        #expect(frame.width == 175)
+    }
+
+    @Test("Arrow keys move between cards and stop at either end")
+    func arrowNavigationClamps() {
+        #expect(QuickAccessQuickLookLayout.index(movingFrom: 1, by: 1, count: 3) == 2)
+        #expect(QuickAccessQuickLookLayout.index(movingFrom: 2, by: 1, count: 3) == 2)
+        #expect(QuickAccessQuickLookLayout.index(movingFrom: 0, by: -1, count: 3) == 0)
+        #expect(QuickAccessQuickLookLayout.index(movingFrom: 0, by: 1, count: 0) == 0)
+    }
+}

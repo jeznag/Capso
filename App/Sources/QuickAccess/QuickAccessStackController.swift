@@ -45,6 +45,10 @@ final class QuickAccessStackController {
     /// Oldest first; the last window is the top of the pile.
     var windows: [QuickAccessWindow] { state.cards }
     var mode: QuickAccessStackPresentation.Mode { presentation.mode }
+    /// The card under the pointer, which Space enlarges in preference to the key card.
+    var hoveredWindow: QuickAccessWindow? {
+        state.cards.last { hoveredCards.contains($0.id) }
+    }
 
     /// Adds a new capture to the top of the pile, placed immediately so its entrance
     /// animation lands where it will stay.
