@@ -44,10 +44,13 @@ final class QuickAccessWindow: NSPanel {
     private var isClosing = false
     private var anchoredPosition: QuickAccessPosition
     private let settings: AppSettings
-    private let transitionImage: NSImage
+    private var transitionImage: NSImage
     /// The screen this preview is anchored to (where the capture originated).
     let targetScreen: NSScreen
     let stackRole = QuickAccessCardStackRole()
+    /// What the card's actions act on: the capture, or its annotated version once one is saved.
+    private(set) var capture: CaptureResult
+    private(set) var isAnnotated = false
 
     init(
         result: CaptureResult,
@@ -59,29 +62,8 @@ final class QuickAccessWindow: NSPanel {
         self.settings = settings
         self.anchoredPosition = settings.quickAccessPosition
         self.targetScreen = screen ?? NSScreen.main ?? NSScreen.screens.first!
-        // Keep a Retina-sized display texture; actions still receive the original capture.
-        let displayScale = max(2, targetScreen.backingScaleFactor)
-        // Match the view's centered aspect-fill crop before downsampling, so
-        // panoramic and portrait captures do not get enlarged from a thin strip.
-        let imageWidth = CGFloat(result.image.width)
-        let imageHeight = CGFloat(result.image.height)
-        let cropWidth = min(imageWidth, imageHeight * 268 / 142)
-        let cropHeight = min(imageHeight, imageWidth * 142 / 268)
-        let cropped = result.image.cropping(to: CGRect(
-            x: (imageWidth - cropWidth) / 2,
-            y: (imageHeight - cropHeight) / 2,
-            width: cropWidth,
-            height: cropHeight
-        )) ?? result.image
-        let thumbnail = ImageUtilities.scaled(
-            cropped,
-            maxWidth: Int(268 * displayScale),
-            maxHeight: Int(142 * displayScale)
-        ) ?? result.image
-        self.transitionImage = NSImage(cgImage: thumbnail, size: NSSize(
-            width: thumbnail.width,
-            height: thumbnail.height
-        ))
+        self.capture = result
+        self.transitionImage = Self.thumbnail(for: result.image, on: targetScreen)
 
         let contentRect = QuickAccessStackGeometry.frame(
             position: settings.quickAccessPosition,
@@ -111,7 +93,7 @@ final class QuickAccessWindow: NSPanel {
 
         let nsImage = transitionImage
 
-        let dimensions = "\(result.image.width)×\(result.image.height)"
+        let dimensions = Self.dimensions(of: result.image)
         let targetDisplay = Self.targetLanguageDisplay(settings: settings)
 
         let view = QuickAccessView(
@@ -157,6 +139,46 @@ final class QuickAccessWindow: NSPanel {
         self.contentView = hostingView
         self.contentView?.wantsLayer = true
         self.contentView?.layer?.backgroundColor = NSColor.clear.cgColor
+    }
+
+    /// Shows the annotated image on the card and hands it to every later action.
+    func replaceCaptureImage(_ image: CGImage) {
+        capture = capture.replacingImage(image)
+        isAnnotated = true
+        transitionImage = Self.thumbnail(for: image, on: targetScreen)
+        guard let hostingView = contentView as? NSHostingView<QuickAccessView> else { return }
+        var view = hostingView.rootView
+        view.thumbnail = transitionImage
+        view.captureImage = image
+        view.dimensions = Self.dimensions(of: image)
+        hostingView.rootView = view
+    }
+
+    private static func dimensions(of image: CGImage) -> String {
+        "\(image.width)×\(image.height)"
+    }
+
+    /// A Retina-sized display texture; actions still receive the full capture. It matches the view's
+    /// centred aspect-fill crop before downsampling, so panoramic and portrait captures are not
+    /// enlarged from a thin strip.
+    private static func thumbnail(for image: CGImage, on screen: NSScreen) -> NSImage {
+        let displayScale = max(2, screen.backingScaleFactor)
+        let imageWidth = CGFloat(image.width)
+        let imageHeight = CGFloat(image.height)
+        let cropWidth = min(imageWidth, imageHeight * 268 / 142)
+        let cropHeight = min(imageHeight, imageWidth * 142 / 268)
+        let cropped = image.cropping(to: CGRect(
+            x: (imageWidth - cropWidth) / 2,
+            y: (imageHeight - cropHeight) / 2,
+            width: cropWidth,
+            height: cropHeight
+        )) ?? image
+        let thumbnail = ImageUtilities.scaled(
+            cropped,
+            maxWidth: Int(268 * displayScale),
+            maxHeight: Int(142 * displayScale)
+        ) ?? image
+        return NSImage(cgImage: thumbnail, size: NSSize(width: thumbnail.width, height: thumbnail.height))
     }
 
     private static func targetLanguageDisplay(settings: AppSettings) -> String? {

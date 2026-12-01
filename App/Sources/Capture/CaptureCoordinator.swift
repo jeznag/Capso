@@ -1865,16 +1865,16 @@ final class CaptureCoordinator {
         window.onCopy = { [weak self, weak window] in
             guard let self, let window else { return }
             self.copyScreenshotToClipboard(
-                result,
+                window.capture,
                 entryID: entryID,
-                preferredFileURL: preferredFileURL,
+                preferredFileURL: window.isAnnotated ? nil : preferredFileURL,
                 pasteboard: pasteboard
             )
             self.dismissQuickAccessWindow(window)
         }
         window.onSave = { [weak self, weak window] in
             guard let self, let window else { return }
-            guard let savedFileURL = self.saveImageToFile(result, context: context) else {
+            guard let savedFileURL = self.saveImageToFile(window.capture, context: context) else {
                 self.showToast(
                     String(localized: "Failed to save screenshot"),
                     icon: "exclamationmark.triangle.fill",
@@ -1887,7 +1887,7 @@ final class CaptureCoordinator {
             if self.settings.screenshotAutoCopy,
                self.settings.screenshotClipboardContent == .filePath {
                 self.copyScreenshotToClipboard(
-                    result,
+                    window.capture,
                     entryID: entryID,
                     preferredFileURL: savedFileURL,
                     pasteboard: pasteboard
@@ -1898,11 +1898,11 @@ final class CaptureCoordinator {
         window.onSaveAs = { [weak self, weak window] in
             guard let self, let window,
                   let savedFileURL = ScreenshotSavePanel.save(
-                      result.image,
+                      window.capture.image,
                       output: self.settings.screenshotOutputOptions,
-                      date: result.timestamp,
-                      sourceAppName: result.appName,
-                      sourceWindowTitle: result.windowName,
+                      date: window.capture.timestamp,
+                      sourceAppName: window.capture.appName,
+                      sourceWindowTitle: window.capture.windowName,
                       template: self.settings.screenshotFilenameTemplate
                   ) else { return }
             self.applyFinderMetadata(to: savedFileURL, context: context)
@@ -1910,7 +1910,7 @@ final class CaptureCoordinator {
             if self.settings.screenshotAutoCopy,
                self.settings.screenshotClipboardContent == .filePath {
                 self.copyScreenshotToClipboard(
-                    result,
+                    window.capture,
                     entryID: entryID,
                     preferredFileURL: savedFileURL,
                     pasteboard: pasteboard
@@ -1918,38 +1918,40 @@ final class CaptureCoordinator {
             }
             self.dismissQuickAccessWindow(window)
         }
+        // Annotating keeps the card in the stack; a saved, copied or pinned annotation replaces its image.
         window.onAnnotate = { [weak self, weak window] in
             guard let self, let window else { return }
-            let anchor = window.targetScreen
-            self.dismissQuickAccessWindow(window)
-            self.openAnnotationEditor(result, anchorScreen: anchor)
+            self.openAnnotationEditor(window.capture, anchorScreen: window.targetScreen) { [weak window] rendered in
+                window?.replaceCaptureImage(rendered)
+            }
         }
         window.onPreview = { [weak self, weak window] in
             guard let self, let window else { return }
-            self.openQuickAccessPreview(result, anchorScreen: window.targetScreen)
+            self.openQuickAccessPreview(window.capture, anchorScreen: window.targetScreen)
         }
         window.onPin = { [weak self, weak window] in
             guard let self, let window else { return }
             let anchor = window.frame
             self.dismissQuickAccessWindow(window)
-            self.pinToScreen(result, anchor: anchor)
+            self.pinToScreen(window.capture, anchor: anchor)
         }
         window.onOCR = { [weak self, weak window] in
             guard let self, let window else { return }
             let anchor = window.targetScreen
             self.dismissQuickAccessWindow(window)
-            self.ocrCoordinator?.startVisualOCR(image: result.image, anchorScreen: anchor)
+            self.ocrCoordinator?.startVisualOCR(image: window.capture.image, anchorScreen: anchor)
         }
         window.onTranslate = { [weak self, weak window] in
             guard let self, let window else { return }
             let anchor = window.targetScreen
             self.dismissQuickAccessWindow(window)
-            self.translationCoordinator?.translate(image: result.image, anchorScreen: anchor)
+            self.translationCoordinator?.translate(image: window.capture.image, anchorScreen: anchor)
         }
-        window.onDismissedUnused = { [weak self] in
+        window.onDismissedUnused = { [weak self, weak window] in
+            let latest = window?.capture ?? result
             self?.reopenLastClosedQuickAccess = { [weak self] in
                 self?.showQuickAccess(
-                    for: result,
+                    for: latest,
                     entryID: entryID,
                     autoUpload: false,
                     preferredFileURL: preferredFileURL,
@@ -2018,10 +2020,12 @@ final class CaptureCoordinator {
         window.close()
     }
 
+    /// - Parameter onRendered: Receives the annotated image once it is saved, copied or pinned.
     private func openAnnotationEditor(
         _ result: CaptureResult,
         anchorScreen: NSScreen? = nil,
-        openedFileURL: URL? = nil
+        openedFileURL: URL? = nil,
+        onRendered: ((CGImage) -> Void)? = nil
     ) {
         let screen = anchorScreen ?? screenFor(result: result)
 
@@ -2056,15 +2060,18 @@ final class CaptureCoordinator {
                         sourceWindowTitle: result.windowName,
                         date: result.timestamp
                     )
+                    onRendered?(rendered)
                     self.annotationWindow = nil
                     return true
                 }
             },
             onCopy: { [weak self] (rendered: CGImage) in
                 self?.copyRenderedImage(rendered)
+                onRendered?(rendered)
                 self?.annotationWindow = nil
             },
             onPin: { [weak self] (rendered: CGImage, anchor: CGRect?) in
+                onRendered?(rendered)
                 self?.pinRenderedImage(
                     rendered,
                     anchor: anchor,

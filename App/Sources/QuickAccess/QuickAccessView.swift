@@ -6,9 +6,10 @@ import SharedKit
 import ShareKit
 
 struct QuickAccessView: View {
-    let thumbnail: NSImage
-    let captureImage: CGImage           // used for cloud upload (temp-file write)
-    let dimensions: String           // e.g. "1920×1080"
+    /// Replaced when an annotation is saved from this card.
+    var thumbnail: NSImage
+    var captureImage: CGImage           // used for cloud upload (temp-file write)
+    var dimensions: String           // e.g. "1920×1080"
     let capturedAt: Date
     let sourceAppName: String?
     let sourceWindowTitle: String?
@@ -90,6 +91,15 @@ struct QuickAccessView: View {
             startAutoUploadIfNeeded()
         }
         .onDisappear { cleanupPreparedDragFile() }
+        .onChange(of: ObjectIdentifier(captureImage)) {
+            // The prepared drag file holds the old image; drag out the annotated one instead.
+            cleanupPreparedDragFile()
+            // A file already dropped elsewhere stays for that app; the next drag gets a fresh one.
+            preparedDragFileURL = nil
+            didDropDragFile = false
+            dragFileID = UUID()
+            prepareDragFileIfNeeded()
+        }
         .focusable()
         .focusEffectDisabled()
         .focused($isFocused)
