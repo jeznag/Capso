@@ -51,7 +51,7 @@ final class RecordingToolbarWindow: NSPanel {
             defer: false
         )
 
-        self.level = .screenSaver + 1
+        self.level = CapsoWindowLevel.overlay + 1
         self.isOpaque = false
         self.backgroundColor = .clear
         self.hasShadow = false

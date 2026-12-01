@@ -82,7 +82,7 @@ final class RecordingSelectionModeWindow: NSPanel {
             defer: false
         )
 
-        level = .screenSaver + 1
+        level = CapsoWindowLevel.overlay + 1
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true

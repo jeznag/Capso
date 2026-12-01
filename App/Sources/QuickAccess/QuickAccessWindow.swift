@@ -12,11 +12,10 @@ final class QuickAccessWindow: NSPanel {
     static let cardSize = CGSize(width: 288, height: 200)
     /// The parked stack: a sliver of the newest capture, small enough to stay out of the way.
     static let tabSize = CGSize(width: 140, height: 55)
-    /// Focus Bear's routine and break screens float at level 999 and its overlays as high as 1499
-    /// (`assistiveTechHigh - 1`). `.screenSaver` (1000) is the lowest level above the full-screen
-    /// routine, and it matches Capso's own capture overlay, which is ordered in after the cards
-    /// and so still covers them while a new selection is made.
-    static let windowLevel: NSWindow.Level = .screenSaver
+    /// Above Focus Bear's routine window and its secondary-display covers (see `CapsoWindowLevel`).
+    /// It matches Capso's own capture overlay, which is ordered in after the cards and so still
+    /// covers them while a new selection is made.
+    static let windowLevel = CapsoWindowLevel.overlay
     static let spaceBehavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
 
     override var canBecomeKey: Bool { true }

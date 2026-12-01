@@ -320,7 +320,7 @@ final class CaptureOverlayView: NSView {
         }
 
         // Force synchronous redraw — needsDisplay alone may not flush
-        // at .screenSaver window level without a mouse event to drive the run loop
+        // at the overlay window level without a mouse event to drive the run loop
         setNeedsDisplay(bounds)
         display()
 
@@ -1422,7 +1422,7 @@ final class CaptureOverlayView: NSView {
     }
 
     @objc private func openPresetSettings() {
-        // Cancel the overlay first so Settings isn't hidden behind the .screenSaver level window
+        // Cancel the overlay first so Settings isn't hidden behind the overlay-level window
         cancelOverlay()
         // Delay slightly to let the overlay dismiss before opening Settings
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {

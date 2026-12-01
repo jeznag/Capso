@@ -76,7 +76,7 @@ fileprivate final class AnnotationEditorSystemAlertPresenter: NSObject {
         alert.addButton(withTitle: String(localized: "Discard"))
         alert.addButton(withTitle: String(localized: "Cancel"))
 
-        // The inline area-capture editor's panel sits at `.screenSaver` level;
+        // The inline area-capture editor's panel sits at `CapsoWindowLevel.overlay`;
         // an unparented alert would render behind it, so lift the system alert
         // above whichever window is asking.
         if let window {
@@ -120,7 +120,7 @@ fileprivate final class AnnotationEditorSystemAlertPresenter: NSObject {
         // pixels, so park it behind that layer and let the overlay receive all
         // pointer events until selection finishes.
         alert.window.ignoresMouseEvents = true
-        alert.window.level = .screenSaver - 2
+        alert.window.level = CapsoWindowLevel.overlay - 2
         alert.window.orderFrontRegardless()
 
         captureEndObserver = NotificationCenter.default.addObserver(

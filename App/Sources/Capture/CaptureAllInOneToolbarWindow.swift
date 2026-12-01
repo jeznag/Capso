@@ -112,7 +112,7 @@ final class CaptureAllInOneToolbarWindow {
             defer: false
         )
         panel.onEscape = { [weak self] in self?.onCancel?() }
-        panel.level = frozenImage == nil ? .screenSaver : .screenSaver + 2
+        panel.level = frozenImage == nil ? CapsoWindowLevel.overlay : CapsoWindowLevel.overlay + 2
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
@@ -155,7 +155,7 @@ final class CaptureAllInOneToolbarWindow {
             defer: false
         )
         panel.onEscape = { [weak self] in self?.onCancel?() }
-        panel.level = frozenImage == nil ? .screenSaver + 1 : .screenSaver + 3
+        panel.level = frozenImage == nil ? CapsoWindowLevel.overlay + 1 : CapsoWindowLevel.overlay + 3
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true

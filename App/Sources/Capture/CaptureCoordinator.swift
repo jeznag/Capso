@@ -1147,7 +1147,7 @@ final class CaptureCoordinator {
                 backing: .buffered,
                 defer: false
             )
-            freezeWin.level = .screenSaver - 1
+            freezeWin.level = CapsoWindowLevel.overlay - 1
             freezeWin.isOpaque = true
             freezeWin.hasShadow = false
             freezeWin.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]

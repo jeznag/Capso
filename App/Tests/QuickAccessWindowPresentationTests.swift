@@ -42,8 +42,9 @@ final class QuickAccessWindowPresentationTests: XCTestCase {
         }
 
         XCTAssertTrue(window.styleMask.contains(.nonactivatingPanel))
-        // Above Focus Bear's full-screen routine window (level 999).
-        XCTAssertEqual(window.level, .screenSaver)
+        // Above Focus Bear's routine window (999) and the covers on its other displays (1499).
+        XCTAssertEqual(window.level, CapsoWindowLevel.overlay)
+        XCTAssertGreaterThan(window.level.rawValue, 1499)
         XCTAssertFalse(window.hidesOnDeactivate)
         XCTAssertFalse(window.isMovableByWindowBackground)
         XCTAssertTrue(window.collectionBehavior.contains(.canJoinAllSpaces))

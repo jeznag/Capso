@@ -51,7 +51,7 @@ final class KeyPressOverlayWindow: NSPanel {
         )
 
         // KeyCastr uses NSScreenSaverWindowLevel so the HUD sits above almost everything.
-        self.level = .screenSaver
+        self.level = CapsoWindowLevel.overlay
         self.isOpaque = false
         self.backgroundColor = .clear
         self.hasShadow = false
