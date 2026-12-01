@@ -10,6 +10,8 @@ final class QuickAccessWindow: NSPanel {
     private static let cornerRadius: CGFloat = 14
     private static let dismissalEdgeInset: CGFloat = 8
     static let cardSize = CGSize(width: 288, height: 200)
+    /// The parked stack: a sliver of the newest capture, small enough to stay out of the way.
+    static let tabSize = CGSize(width: 140, height: 55)
     /// Focus Bear's routine and break screens float at level 999 and its overlays as high as 1499
     /// (`assistiveTechHigh - 1`). `.screenSaver` (1000) is the lowest level above the full-screen
     /// routine, and it matches Capso's own capture overlay, which is ordered in after the cards
@@ -31,6 +33,7 @@ final class QuickAccessWindow: NSPanel {
     var onMarkProcessed: (() -> Void)?
     var onToggleStack: (() -> Void)?
     var onStackDrag: ((QuickAccessStackDrag) -> Void)?
+    var onStackHoverChanged: ((Bool) -> Void)?
     var onDismissedUnused: (() -> Void)?
     /// Called with the public URL string when a cloud upload succeeds.
     var onUploadSucceeded: ((String) -> Void)?
@@ -144,6 +147,8 @@ final class QuickAccessWindow: NSPanel {
         )
 
         let hostingView = NSHostingView(rootView: view)
+        // The stack controller sizes the window (card or tab); the content must not push back.
+        hostingView.sizingOptions = []
         hostingView.wantsLayer = true
         hostingView.layer?.backgroundColor = NSColor.clear.cgColor
         hostingView.layer?.cornerRadius = Self.cornerRadius
@@ -179,6 +184,7 @@ final class QuickAccessWindow: NSPanel {
 
     /// Auto-close waits while the pointer is over the preview, then starts over.
     private func hoverChanged(_ hovering: Bool) {
+        onStackHoverChanged?(hovering)
         guard !isClosing, alphaValueBeforeDrag == nil else { return }
         if hovering {
             stopAutoDismissTimer()

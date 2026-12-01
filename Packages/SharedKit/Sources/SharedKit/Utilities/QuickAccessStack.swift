@@ -1,12 +1,9 @@
 import CoreGraphics
+import Foundation
 
-/// The pending Quick Access cards, oldest first, and whether the pile is fanned out.
-///
-/// The newest card is the top of the pile. A pile of one card has nothing to fan out,
-/// so the stack collapses itself whenever it drops back to a single card.
+/// The pending Quick Access cards, oldest first. The newest card is the top of the pile.
 public struct QuickAccessStackState<Card: Identifiable> {
     public private(set) var cards: [Card] = []
-    public private(set) var isExpanded = false
 
     public init() {}
 
@@ -24,39 +21,130 @@ public struct QuickAccessStackState<Card: Identifiable> {
     public mutating func remove(id: Card.ID) -> Bool {
         guard let index = cards.firstIndex(where: { $0.id == id }) else { return false }
         cards.remove(at: index)
-        collapseUnlessStacked()
         return true
     }
 
     /// Evicts the oldest card, which sits at the bottom of the pile.
     public mutating func removeOldest() -> Card? {
         guard !cards.isEmpty else { return nil }
-        let oldest = cards.removeFirst()
-        collapseUnlessStacked()
-        return oldest
+        return cards.removeFirst()
     }
 
     public mutating func removeAll() -> [Card] {
         let removed = cards
         cards = []
-        isExpanded = false
         return removed
-    }
-
-    public mutating func toggleExpanded() {
-        isExpanded = isStacked && !isExpanded
-    }
-
-    public mutating func collapse() {
-        isExpanded = false
     }
 
     public func contains(_ id: Card.ID) -> Bool {
         cards.contains { $0.id == id }
     }
+}
 
-    private mutating func collapseUnlessStacked() {
-        if !isStacked { isExpanded = false }
+/// How big the Quick Access stack is drawn, and when that changes.
+///
+/// A new capture shows full size for `fullSizeDwell`, then shrinks to a small tab so it stays out of
+/// the way. Resting the pointer on the stack unfurls it; leaving it for `hoverCollapseGrace` shrinks it
+/// back to the tab, so crossing the gap between two cards does not collapse the row.
+public struct QuickAccessStackPresentation: Equatable, Sendable {
+    public enum Mode: Equatable, Sendable {
+        /// Just captured: the full-size pile.
+        case fullSize
+        /// Parked out of the way: a small sliver of the newest capture.
+        case tab
+        /// Every card full size in a horizontal row.
+        case expanded
+    }
+
+    public struct Timing: Equatable, Sendable {
+        public var fullSizeDwell: TimeInterval
+        /// A pointer passing over the tab on its way elsewhere should not unfurl the row,
+        /// and a press inside this delay drags the tab instead.
+        public var hoverExpandDelay: TimeInterval
+        public var hoverCollapseGrace: TimeInterval
+
+        public static let standard = Timing(fullSizeDwell: 3, hoverExpandDelay: 0.25, hoverCollapseGrace: 0.75)
+
+        public init(fullSizeDwell: TimeInterval, hoverExpandDelay: TimeInterval, hoverCollapseGrace: TimeInterval) {
+            self.fullSizeDwell = fullSizeDwell
+            self.hoverExpandDelay = hoverExpandDelay
+            self.hoverCollapseGrace = hoverCollapseGrace
+        }
+    }
+
+    public let timing: Timing
+    public private(set) var mode: Mode = .tab
+    public private(set) var isPointerInside = false
+    public private(set) var shrinkAt: Date?
+    public private(set) var expandAt: Date?
+
+    public init(timing: Timing = .standard) {
+        self.timing = timing
+    }
+
+    /// When `tick(at:)` next has something to do.
+    public var nextDeadline: Date? {
+        [shrinkAt, expandAt].compactMap { $0 }.min()
+    }
+
+    /// A new capture shows full size again, unless the row is already open for it to join.
+    public mutating func captureAdded(at now: Date) {
+        guard mode != .expanded else { return }
+        mode = .fullSize
+        shrinkAt = now.addingTimeInterval(timing.fullSizeDwell)
+    }
+
+    public mutating func pointerEntered(at now: Date) {
+        isPointerInside = true
+        if mode == .expanded {
+            shrinkAt = nil
+        } else if expandAt == nil {
+            expandAt = now.addingTimeInterval(timing.hoverExpandDelay)
+        }
+    }
+
+    public mutating func pointerExited(at now: Date) {
+        isPointerInside = false
+        expandAt = nil
+        guard mode != .tab else { return }
+        let graceEnds = now.addingTimeInterval(timing.hoverCollapseGrace)
+        shrinkAt = max(shrinkAt ?? graceEnds, graceEnds)
+    }
+
+    /// Click, badge or keyboard: open the row, or fold it straight back to the tab.
+    public mutating func toggle() {
+        expandAt = nil
+        shrinkAt = nil
+        mode = mode == .expanded ? .tab : .expanded
+    }
+
+    /// Pressing the tab before it unfurls drags it rather than opening it.
+    public mutating func dragBegan() {
+        expandAt = nil
+    }
+
+    /// Applies any deadline that has passed. Returns whether the mode changed.
+    @discardableResult
+    public mutating func tick(at now: Date) -> Bool {
+        let previousMode = mode
+        if let expandAt, now >= expandAt {
+            self.expandAt = nil
+            if isPointerInside {
+                mode = .expanded
+                shrinkAt = nil
+            }
+        }
+        if let shrinkAt, now >= shrinkAt {
+            self.shrinkAt = nil
+            // Still under the pointer: shrink only once it leaves (pointerExited starts the grace).
+            if !isPointerInside { mode = .tab }
+        }
+        return mode != previousMode
+    }
+
+    /// The last card went away; the next capture starts afresh.
+    public mutating func reset() {
+        self = QuickAccessStackPresentation(timing: timing)
     }
 }
 

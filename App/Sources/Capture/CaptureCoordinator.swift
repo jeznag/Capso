@@ -1974,6 +1974,10 @@ final class CaptureCoordinator {
         window.onStackDrag = { [weak self] drag in
             self?.quickAccessStack.handleDrag(drag)
         }
+        window.onStackHoverChanged = { [weak self, weak window] hovering in
+            guard let self, let window else { return }
+            self.quickAccessStack.hoverChanged(window, isHovering: hovering)
+        }
 
         quickAccessStack.add(window)
         window.show(from: animationSourceFrame)

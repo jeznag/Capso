@@ -20,33 +20,11 @@ struct QuickAccessStackStateTests {
         #expect(stack.isStacked)
     }
 
-    @Test("A single card cannot be expanded")
-    func singleCardStaysCollapsed() {
-        var stack = QuickAccessStackState<Card>()
-        stack.add(Card(id: 1))
-        stack.toggleExpanded()
-
-        #expect(!stack.isExpanded)
-    }
-
-    @Test("Toggling expands a pile and collapses it again")
-    func toggleExpandsAndCollapses() {
-        var stack = QuickAccessStackState<Card>()
-        stack.add(Card(id: 1))
-        stack.add(Card(id: 2))
-
-        stack.toggleExpanded()
-        #expect(stack.isExpanded)
-        stack.toggleExpanded()
-        #expect(!stack.isExpanded)
-    }
-
-    @Test("Marking a card processed removes it and collapses the last remaining card")
+    @Test("Marking a card processed removes it from the stack")
     func processedCardLeavesTheStack() {
         var stack = QuickAccessStackState<Card>()
         stack.add(Card(id: 1))
         stack.add(Card(id: 2))
-        stack.toggleExpanded()
 
         let removed = stack.remove(id: 2)
         let removedAgain = stack.remove(id: 2)
@@ -54,19 +32,7 @@ struct QuickAccessStackStateTests {
         #expect(removed)
         #expect(!removedAgain)
         #expect(stack.cards == [Card(id: 1)])
-        #expect(!stack.isExpanded)
-    }
-
-    @Test("Removing one card from a larger pile keeps it expanded")
-    func removalKeepsLargerPileExpanded() {
-        var stack = QuickAccessStackState<Card>()
-        (1...3).forEach { stack.add(Card(id: $0)) }
-        stack.toggleExpanded()
-
-        stack.remove(id: 2)
-
-        #expect(stack.isExpanded)
-        #expect(stack.cards == [Card(id: 1), Card(id: 3)])
+        #expect(!stack.isStacked)
     }
 
     @Test("Eviction removes the oldest card")
@@ -80,17 +46,161 @@ struct QuickAccessStackStateTests {
         #expect(stack.cards == [Card(id: 2), Card(id: 3)])
     }
 
-    @Test("Removing everything empties and collapses the stack")
+    @Test("Removing everything empties the stack")
     func removeAllEmptiesStack() {
         var stack = QuickAccessStackState<Card>()
         (1...3).forEach { stack.add(Card(id: $0)) }
-        stack.toggleExpanded()
 
         let removed = stack.removeAll()
 
         #expect(removed.count == 3)
         #expect(stack.isEmpty)
-        #expect(!stack.isExpanded)
+    }
+}
+
+@Suite("QuickAccessStackPresentation")
+struct QuickAccessStackPresentationTests {
+    private let start = Date(timeIntervalSinceReferenceDate: 5_000)
+    private let timing = QuickAccessStackPresentation.Timing.standard
+
+    private func at(_ seconds: TimeInterval) -> Date {
+        start.addingTimeInterval(seconds)
+    }
+
+    @Test("Standard timing: 3 s full size, 0.25 s hover delay, 0.75 s grace")
+    func standardTiming() {
+        #expect(timing.fullSizeDwell == 3)
+        #expect(timing.hoverExpandDelay == 0.25)
+        #expect(timing.hoverCollapseGrace == 0.75)
+    }
+
+    @Test("A capture shows full size for 3 s, then shrinks to the tab")
+    func captureDwellsThenShrinks() {
+        var presentation = QuickAccessStackPresentation()
+        presentation.captureAdded(at: start)
+
+        presentation.tick(at: at(2.9))
+        #expect(presentation.mode == .fullSize)
+
+        let changed = presentation.tick(at: at(3))
+        #expect(changed)
+        #expect(presentation.mode == .tab)
+        #expect(presentation.nextDeadline == nil)
+    }
+
+    @Test("Another capture restarts the full-size dwell")
+    func newCaptureRestartsDwell() {
+        var presentation = QuickAccessStackPresentation()
+        presentation.captureAdded(at: start)
+        presentation.tick(at: at(3))
+        presentation.captureAdded(at: at(10))
+
+        #expect(presentation.mode == .fullSize)
+        presentation.tick(at: at(12))
+        #expect(presentation.mode == .fullSize)
+        presentation.tick(at: at(13))
+        #expect(presentation.mode == .tab)
+    }
+
+    @Test("Resting on the tab unfurls the row after the hover delay")
+    func hoverExpandsAfterDelay() {
+        var presentation = QuickAccessStackPresentation()
+        presentation.pointerEntered(at: start)
+
+        presentation.tick(at: at(0.2))
+        #expect(presentation.mode == .tab)
+        presentation.tick(at: at(0.25))
+        #expect(presentation.mode == .expanded)
+    }
+
+    @Test("Passing over the tab without resting does not unfurl it")
+    func passingOverDoesNotExpand() {
+        var presentation = QuickAccessStackPresentation()
+        presentation.pointerEntered(at: start)
+        presentation.pointerExited(at: at(0.1))
+
+        presentation.tick(at: at(1))
+        #expect(presentation.mode == .tab)
+        #expect(presentation.nextDeadline == nil)
+    }
+
+    @Test("Leaving the row collapses it to the tab after the grace period")
+    func leavingCollapsesAfterGrace() {
+        var presentation = QuickAccessStackPresentation()
+        presentation.pointerEntered(at: start)
+        presentation.tick(at: at(0.25))
+        presentation.pointerExited(at: at(5))
+
+        presentation.tick(at: at(5.7))
+        #expect(presentation.mode == .expanded)
+        presentation.tick(at: at(5.75))
+        #expect(presentation.mode == .tab)
+    }
+
+    @Test("Moving between cards inside the grace period keeps the row open")
+    func crossingGapKeepsRowOpen() {
+        var presentation = QuickAccessStackPresentation()
+        presentation.pointerEntered(at: start)
+        presentation.tick(at: at(0.25))
+        presentation.pointerExited(at: at(5))
+        presentation.pointerEntered(at: at(5.2))
+
+        presentation.tick(at: at(10))
+        #expect(presentation.mode == .expanded)
+        #expect(presentation.nextDeadline == nil)
+    }
+
+    @Test("Hovering a just-captured stack unfurls it and keeps it open past the dwell")
+    func hoverDuringDwellExpands() {
+        var presentation = QuickAccessStackPresentation()
+        presentation.captureAdded(at: start)
+        presentation.pointerEntered(at: at(1))
+        presentation.tick(at: at(1.25))
+        #expect(presentation.mode == .expanded)
+
+        presentation.tick(at: at(4))
+        #expect(presentation.mode == .expanded)
+    }
+
+    @Test("A capture while the row is open joins the row")
+    func captureJoinsOpenRow() {
+        var presentation = QuickAccessStackPresentation()
+        presentation.toggle()
+        presentation.captureAdded(at: start)
+
+        #expect(presentation.mode == .expanded)
+    }
+
+    @Test("Click toggles between the row and the tab without timers")
+    func toggleOpensAndCloses() {
+        var presentation = QuickAccessStackPresentation()
+        presentation.captureAdded(at: start)
+
+        presentation.toggle()
+        #expect(presentation.mode == .expanded)
+        #expect(presentation.nextDeadline == nil)
+        presentation.toggle()
+        #expect(presentation.mode == .tab)
+    }
+
+    @Test("Pressing the tab before it unfurls drags it instead of opening it")
+    func dragCancelsPendingExpand() {
+        var presentation = QuickAccessStackPresentation()
+        presentation.pointerEntered(at: start)
+        presentation.dragBegan()
+
+        presentation.tick(at: at(1))
+        #expect(presentation.mode == .tab)
+    }
+
+    @Test("Reset returns to the tab with no pending deadlines")
+    func resetClearsState() {
+        var presentation = QuickAccessStackPresentation()
+        presentation.captureAdded(at: start)
+        presentation.pointerEntered(at: start)
+        presentation.reset()
+
+        #expect(presentation == QuickAccessStackPresentation())
     }
 }
 

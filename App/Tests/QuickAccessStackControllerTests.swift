@@ -21,41 +21,80 @@ final class QuickAccessStackControllerTests: XCTestCase {
         UserDefaults.standard.removePersistentDomain(forName: suiteName)
     }
 
-    func testCollapsedPileKeepsNewestOnTopOfOlderCards() throws {
-        let stack = QuickAccessStackController(settings: settings)
+    /// Short timings so the dwell, hover delay and grace elapse quickly in tests.
+    private let fastTiming = QuickAccessStackPresentation.Timing(
+        fullSizeDwell: 0.6,
+        hoverExpandDelay: 0.1,
+        hoverCollapseGrace: 0.3
+    )
+
+    func testNewCaptureShowsFullSizePileThenShrinksToTab() throws {
+        let stack = QuickAccessStackController(settings: settings, timing: fastTiming)
         let windows = try (0..<3).map { _ in try makeWindow() }
         windows.forEach(stack.add)
         settleRunLoop(for: 0.4)
 
         let newest = try XCTUnwrap(windows.last)
+        XCTAssertEqual(stack.mode, .fullSize)
+        XCTAssertEqual(newest.frame.size, QuickAccessWindow.cardSize)
         XCTAssertTrue(windows.dropLast().allSatisfy { $0.frame.minX > newest.frame.minX && $0.frame.minY > newest.frame.minY })
         XCTAssertTrue(newest.stackRole.showsStackBadge)
+
+        settleRunLoop(for: 0.8)
+
+        XCTAssertEqual(stack.mode, .tab)
+        XCTAssertEqual(newest.frame.size, QuickAccessWindow.tabSize)
+        XCTAssertTrue(newest.stackRole.showsTab)
+        XCTAssertFalse(windows[0].stackRole.showsTab)
         XCTAssertEqual(newest.stackRole.stackCount, 3)
-        XCTAssertFalse(windows[0].stackRole.isTopCard)
     }
 
-    func testExpandingUnfurlsHorizontallyAndCollapsingRestoresThePile() throws {
-        let stack = QuickAccessStackController(settings: settings)
+    func testHoveringTheTabUnfurlsARowAndLeavingTucksItAway() throws {
+        let stack = QuickAccessStackController(settings: settings, timing: fastTiming)
         let windows = try (0..<3).map { _ in try makeWindow() }
         windows.forEach(stack.add)
-        settleRunLoop(for: 0.4)
-        let collapsedFrames = windows.map(\.frame)
+        settleRunLoop(for: 1.2)
+        let newest = try XCTUnwrap(windows.last)
+        XCTAssertEqual(stack.mode, .tab)
 
-        stack.toggleExpanded()
-        settleRunLoop(for: 0.4)
+        stack.hoverChanged(newest, isHovering: true)
+        settleRunLoop(for: 0.5)
 
-        XCTAssertTrue(stack.isExpanded)
+        XCTAssertEqual(stack.mode, .expanded)
         XCTAssertEqual(Set(windows.map(\.frame.minY)).count, 1, "An expanded stack is one horizontal row")
         XCTAssertEqual(Set(windows.map(\.frame.minX)).count, 3)
-        XCTAssertTrue(try XCTUnwrap(windows.last).stackRole.showsCollapseButton)
+        XCTAssertTrue(windows.allSatisfy { $0.frame.size == QuickAccessWindow.cardSize })
+        XCTAssertTrue(newest.stackRole.showsCollapseButton)
+
+        // Crossing to the next card inside the grace period keeps the row open.
+        stack.hoverChanged(newest, isHovering: false)
+        stack.hoverChanged(windows[1], isHovering: true)
+        settleRunLoop(for: 0.5)
+        XCTAssertEqual(stack.mode, .expanded)
+
+        stack.hoverChanged(windows[1], isHovering: false)
+        settleRunLoop(for: 0.6)
+        XCTAssertEqual(stack.mode, .tab)
+        XCTAssertEqual(newest.frame.size, QuickAccessWindow.tabSize)
+    }
+
+    func testClickTogglesBetweenRowAndTab() throws {
+        let stack = QuickAccessStackController(settings: settings, timing: fastTiming)
+        let windows = try (0..<2).map { _ in try makeWindow() }
+        windows.forEach(stack.add)
 
         stack.toggleExpanded()
         settleRunLoop(for: 0.4)
+        XCTAssertEqual(stack.mode, .expanded)
 
-        XCTAssertEqual(windows.map(\.frame), collapsedFrames)
+        stack.toggleExpanded()
+        settleRunLoop(for: 0.4)
+        XCTAssertEqual(stack.mode, .tab)
+        XCTAssertEqual(try XCTUnwrap(windows.last).frame.size, QuickAccessWindow.tabSize)
     }
 
     func testDraggingMovesTheWholePileAndRemembersWhereItWasParked() throws {
+        // Standard timing keeps the full-size pile up for the whole drag.
         let stack = QuickAccessStackController(settings: settings)
         let windows = try (0..<2).map { _ in try makeWindow() }
         windows.forEach(stack.add)
@@ -76,18 +115,15 @@ final class QuickAccessStackControllerTests: XCTestCase {
         XCTAssertEqual(parked.y, before[1].y + translation.height, accuracy: 0.5)
     }
 
-    func testRemovingDownToOneCardCollapsesTheStack() throws {
-        let stack = QuickAccessStackController(settings: settings)
-        let windows = try (0..<2).map { _ in try makeWindow() }
-        windows.forEach(stack.add)
-        settleRunLoop(for: 0.4)
-        stack.toggleExpanded()
+    func testRemovingTheLastCardResetsTheStack() throws {
+        let stack = QuickAccessStackController(settings: settings, timing: fastTiming)
+        let window = try makeWindow()
+        stack.add(window)
 
-        XCTAssertTrue(stack.remove(windows[1]))
+        XCTAssertTrue(stack.remove(window))
 
-        XCTAssertFalse(stack.isExpanded)
-        XCTAssertFalse(windows[0].stackRole.showsStackBadge)
-        XCTAssertTrue(windows[0].stackRole.isTopCard)
+        XCTAssertTrue(stack.windows.isEmpty)
+        XCTAssertEqual(stack.mode, .tab)
     }
 
     private func makeWindow() throws -> QuickAccessWindow {

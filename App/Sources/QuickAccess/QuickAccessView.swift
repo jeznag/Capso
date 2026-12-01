@@ -72,34 +72,15 @@ struct QuickAccessView: View {
     }
 
     var body: some View {
-        VStack(spacing: 8) {
-            thumbnailFrame
-
-            // Caption at rest / chrome on hover share the same slot so the
-            // panel does not resize while the user's pointer moves across it.
-            ZStack {
-                captionRow
-                    .opacity(isRevealed ? 0 : 1)
-                chromeStrip
-                    .opacity(isRevealed ? 1 : 0)
+        ZStack {
+            if stackRole.showsTab {
+                tabFace
+            } else {
+                cardFace
             }
-            .frame(height: 34)
         }
-        .padding(8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(hiddenEscapeButton)
-        .background(
-            .ultraThinMaterial,
-            in: RoundedRectangle(cornerRadius: Self.panelCornerRadius, style: .continuous)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: Self.panelCornerRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Self.panelCornerRadius, style: .continuous)
-                .stroke(panelStroke, lineWidth: 0.5)
-        )
-        .shadow(color: .black.opacity(0.24), radius: 18, y: 8)
-        .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
-        .offset(y: isRevealed ? -2 : 0)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.26), value: isRevealed)
         .onHover { hovering in
             isHovering = hovering
             onHoverChanged(hovering)
@@ -122,6 +103,102 @@ struct QuickAccessView: View {
                 .padding(.bottom, 8)
             }
         }
+    }
+
+    private var cardFace: some View {
+        VStack(spacing: 8) {
+            thumbnailFrame
+
+            // Caption at rest / chrome on hover share the same slot so the
+            // panel does not resize while the user's pointer moves across it.
+            ZStack {
+                captionRow
+                    .opacity(isRevealed ? 0 : 1)
+                chromeStrip
+                    .opacity(isRevealed ? 1 : 0)
+            }
+            .frame(height: 34)
+        }
+        .padding(8)
+        .background(
+            .ultraThinMaterial,
+            in: RoundedRectangle(cornerRadius: Self.panelCornerRadius, style: .continuous)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: Self.panelCornerRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Self.panelCornerRadius, style: .continuous)
+                .stroke(panelStroke, lineWidth: 0.5)
+        )
+        .shadow(color: .black.opacity(0.24), radius: 18, y: 8)
+        .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
+        .offset(y: isRevealed ? -2 : 0)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.26), value: isRevealed)
+    }
+
+    // MARK: - Tab (parked stack)
+
+    private static let tabInset: CGFloat = 5
+    private static let tabThumbnailCornerRadius: CGFloat = 7
+
+    /// A sliver of the newest capture's top edge plus the count, so the parked stack stays recognisable.
+    private var tabFace: some View {
+        ZStack(alignment: .trailing) {
+            Image(nsImage: thumbnail)
+                .resizable()
+                .aspectRatio(contentMode: .fill)
+                .frame(
+                    width: QuickAccessWindow.tabSize.width - 2 * Self.tabInset,
+                    height: QuickAccessWindow.tabSize.height - 2 * Self.tabInset,
+                    alignment: .top
+                )
+                .clipShape(RoundedRectangle(cornerRadius: Self.tabThumbnailCornerRadius, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Self.tabThumbnailCornerRadius, style: .continuous)
+                        .stroke(Color.primary.opacity(0.12), lineWidth: 0.5)
+                )
+                .accessibilityHidden(true)
+                .overlay {
+                    QuickAccessStackHandle(
+                        onClick: onToggleStack,
+                        onDoubleClick: onPreview,
+                        onDrag: onStackDrag
+                    )
+                    .accessibilityHidden(true)
+                }
+                .help(Text("Hover to show your screenshots. Drag to move them out of the way."))
+
+            tabBadge
+                .padding(.trailing, Self.tabInset + 4)
+        }
+        .padding(Self.tabInset)
+        .background(
+            .ultraThinMaterial,
+            in: RoundedRectangle(cornerRadius: Self.panelCornerRadius, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: Self.panelCornerRadius, style: .continuous)
+                .stroke(Color.primary.opacity(0.10), lineWidth: 0.5)
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text("Screenshot stack"))
+    }
+
+    private var tabBadge: some View {
+        Button(action: onToggleStack) {
+            HStack(spacing: 3) {
+                Image(systemName: "square.stack.3d.up.fill")
+                Text(stackRole.stackCount, format: .number)
+            }
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 6)
+            .frame(height: 20)
+            .background(Color.accentColor, in: Capsule())
+            .overlay(Capsule().stroke(Color.white.opacity(0.25), lineWidth: 0.5))
+        }
+        .buttonStyle(.plain)
+        .help(Text("Show all \(stackRole.stackCount) screenshots"))
+        .accessibilityLabel(Text("Show stack of \(stackRole.stackCount) screenshots"))
     }
 
     private var panelStroke: Color {
@@ -147,7 +224,7 @@ struct QuickAccessView: View {
                 .accessibilityAction(.default, onPreview)
                 .overlay {
                     QuickAccessStackHandle(
-                        onClick: toggleStackIfStacked,
+                        onClick: onToggleStack,
                         onDoubleClick: onPreview,
                         onDrag: onStackDrag
                     )
@@ -186,14 +263,9 @@ struct QuickAccessView: View {
     // MARK: - Stack
 
     private var thumbnailHelp: String {
-        stackRole.showsStackBadge
-            ? String(localized: "Click to show all screenshots. Drag to move the stack. Double-click to preview.")
-            : String(localized: "Drag to move. Double-click to preview.")
-    }
-
-    private func toggleStackIfStacked() {
-        guard stackRole.stackCount > 1 else { return }
-        onToggleStack()
+        stackRole.mode == .expanded
+            ? String(localized: "Click to tuck the stack away. Drag to move it. Double-click to preview.")
+            : String(localized: "Click to show all screenshots. Drag to move the stack. Double-click to preview.")
     }
 
     @ViewBuilder
