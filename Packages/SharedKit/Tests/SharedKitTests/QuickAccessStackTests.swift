@@ -67,10 +67,10 @@ struct QuickAccessStackPresentationTests {
         start.addingTimeInterval(seconds)
     }
 
-    @Test("Standard timing: 3 s full size, 0.25 s hover delay, 0.75 s grace")
+    @Test("Standard timing: 3 s full size, 0.5 s hover delay, 0.75 s grace")
     func standardTiming() {
         #expect(timing.fullSizeDwell == 3)
-        #expect(timing.hoverExpandDelay == 0.25)
+        #expect(timing.hoverExpandDelay == 0.5)
         #expect(timing.hoverCollapseGrace == 0.75)
     }
 
@@ -107,9 +107,22 @@ struct QuickAccessStackPresentationTests {
         var presentation = QuickAccessStackPresentation()
         presentation.pointerEntered(at: start)
 
-        presentation.tick(at: at(0.2))
+        presentation.tick(at: at(0.49))
         #expect(presentation.mode == .tab)
-        presentation.tick(at: at(0.25))
+        presentation.tick(at: at(0.5))
+        #expect(presentation.mode == .expanded)
+    }
+
+    @Test("Leaving before 500 ms cancels, and coming back starts the wait over")
+    func earlyExitRestartsHoverWait() {
+        var presentation = QuickAccessStackPresentation()
+        presentation.pointerEntered(at: start)
+        presentation.pointerExited(at: at(0.4))
+        presentation.pointerEntered(at: at(0.45))
+
+        presentation.tick(at: at(0.9))
+        #expect(presentation.mode == .tab)
+        presentation.tick(at: at(0.95))
         #expect(presentation.mode == .expanded)
     }
 
@@ -128,7 +141,7 @@ struct QuickAccessStackPresentationTests {
     func leavingCollapsesAfterGrace() {
         var presentation = QuickAccessStackPresentation()
         presentation.pointerEntered(at: start)
-        presentation.tick(at: at(0.25))
+        presentation.tick(at: at(0.5))
         presentation.pointerExited(at: at(5))
 
         presentation.tick(at: at(5.7))
@@ -141,7 +154,7 @@ struct QuickAccessStackPresentationTests {
     func crossingGapKeepsRowOpen() {
         var presentation = QuickAccessStackPresentation()
         presentation.pointerEntered(at: start)
-        presentation.tick(at: at(0.25))
+        presentation.tick(at: at(0.5))
         presentation.pointerExited(at: at(5))
         presentation.pointerEntered(at: at(5.2))
 
@@ -155,7 +168,7 @@ struct QuickAccessStackPresentationTests {
         var presentation = QuickAccessStackPresentation()
         presentation.captureAdded(at: start)
         presentation.pointerEntered(at: at(1))
-        presentation.tick(at: at(1.25))
+        presentation.tick(at: at(1.5))
         #expect(presentation.mode == .expanded)
 
         presentation.tick(at: at(4))

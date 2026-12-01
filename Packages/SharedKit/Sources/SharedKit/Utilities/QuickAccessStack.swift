@@ -58,12 +58,12 @@ public struct QuickAccessStackPresentation: Equatable, Sendable {
 
     public struct Timing: Equatable, Sendable {
         public var fullSizeDwell: TimeInterval
-        /// A pointer passing over the tab on its way elsewhere should not unfurl the row,
-        /// and a press inside this delay drags the tab instead.
+        /// A pointer passing over the tab on its way elsewhere should not unfurl the row (0.25 s
+        /// still opened it by accident), and a press inside this delay drags the tab instead.
         public var hoverExpandDelay: TimeInterval
         public var hoverCollapseGrace: TimeInterval
 
-        public static let standard = Timing(fullSizeDwell: 3, hoverExpandDelay: 0.25, hoverCollapseGrace: 0.75)
+        public static let standard = Timing(fullSizeDwell: 3, hoverExpandDelay: 0.5, hoverCollapseGrace: 0.75)
 
         public init(fullSizeDwell: TimeInterval, hoverExpandDelay: TimeInterval, hoverCollapseGrace: TimeInterval) {
             self.fullSizeDwell = fullSizeDwell
