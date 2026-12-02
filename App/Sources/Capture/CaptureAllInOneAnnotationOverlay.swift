@@ -116,7 +116,7 @@ final class CaptureAllInOneAnnotationOverlay {
             backing: .buffered,
             defer: false
         )
-        panel.level = .screenSaver + 1
+        panel.level = CapsoWindowLevel.overlay + 1
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
@@ -139,7 +139,7 @@ final class CaptureAllInOneAnnotationOverlay {
             backing: .buffered,
             defer: false
         )
-        panel.level = .screenSaver + 3
+        panel.level = CapsoWindowLevel.overlay + 3
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true

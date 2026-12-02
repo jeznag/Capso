@@ -9,8 +9,30 @@ import ShareKit
 final class QuickAccessWindow: NSPanel {
     private static let cornerRadius: CGFloat = 14
     private static let dismissalEdgeInset: CGFloat = 8
+    static let cardSize = CGSize(width: 288, height: 200)
+    /// The parked stack: a sliver of the newest capture, small enough to stay out of the way.
+    static let tabSize = CGSize(width: 140, height: 55)
+    /// Above Focus Bear's routine window and its secondary-display covers (see `CapsoWindowLevel`).
+    /// It matches Capso's own capture overlay, which is ordered in after the cards and so still
+    /// covers them while a new selection is made.
+    static let windowLevel = CapsoWindowLevel.overlay
+    static let spaceBehavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
 
     override var canBecomeKey: Bool { true }
+
+    private static let spaceKeyCode: UInt16 = 49
+
+    /// Space enlarges the screenshot, Quick Look style. The card only sees keys while it is key —
+    /// just after a capture, or once clicked — so it never takes Space from the app being typed in.
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, event.keyCode == Self.spaceKeyCode,
+           event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty,
+           let onQuickLook {
+            onQuickLook()
+            return
+        }
+        super.sendEvent(event)
+    }
 
     var onCopy: (() -> Void)?
     var onSave: (() -> Void)?
@@ -21,6 +43,11 @@ final class QuickAccessWindow: NSPanel {
     var onPin: (() -> Void)?
     var onPreview: (() -> Void)?
     var onClose: (() -> Void)?
+    var onMarkProcessed: (() -> Void)?
+    var onToggleStack: (() -> Void)?
+    var onStackDrag: ((QuickAccessStackDrag) -> Void)?
+    var onStackHoverChanged: ((Bool) -> Void)?
+    var onQuickLook: (() -> Void)?
     var onDismissedUnused: (() -> Void)?
     /// Called with the public URL string when a cloud upload succeeds.
     var onUploadSucceeded: ((String) -> Void)?
@@ -32,9 +59,13 @@ final class QuickAccessWindow: NSPanel {
     private var isClosing = false
     private var anchoredPosition: QuickAccessPosition
     private let settings: AppSettings
-    private let transitionImage: NSImage
+    private var transitionImage: NSImage
     /// The screen this preview is anchored to (where the capture originated).
     let targetScreen: NSScreen
+    let stackRole = QuickAccessCardStackRole()
+    /// What the card's actions act on: the capture, or its annotated version once one is saved.
+    private(set) var capture: CaptureResult
+    private(set) var isAnnotated = false
 
     init(
         result: CaptureResult,
@@ -46,38 +77,14 @@ final class QuickAccessWindow: NSPanel {
         self.settings = settings
         self.anchoredPosition = settings.quickAccessPosition
         self.targetScreen = screen ?? NSScreen.main ?? NSScreen.screens.first!
-        // Keep a Retina-sized display texture; actions still receive the original capture.
-        let displayScale = max(2, targetScreen.backingScaleFactor)
-        // Match the view's centered aspect-fill crop before downsampling, so
-        // panoramic and portrait captures do not get enlarged from a thin strip.
-        let imageWidth = CGFloat(result.image.width)
-        let imageHeight = CGFloat(result.image.height)
-        let cropWidth = min(imageWidth, imageHeight * 268 / 142)
-        let cropHeight = min(imageHeight, imageWidth * 142 / 268)
-        let cropped = result.image.cropping(to: CGRect(
-            x: (imageWidth - cropWidth) / 2,
-            y: (imageHeight - cropHeight) / 2,
-            width: cropWidth,
-            height: cropHeight
-        )) ?? result.image
-        let thumbnail = ImageUtilities.scaled(
-            cropped,
-            maxWidth: Int(268 * displayScale),
-            maxHeight: Int(142 * displayScale)
-        ) ?? result.image
-        self.transitionImage = NSImage(cgImage: thumbnail, size: NSSize(
-            width: thumbnail.width,
-            height: thumbnail.height
-        ))
-
-        let windowWidth: CGFloat = 288
-        let windowHeight: CGFloat = 200
+        self.capture = result
+        self.transitionImage = Self.thumbnail(for: result.image, on: targetScreen)
 
         let contentRect = QuickAccessStackGeometry.frame(
             position: settings.quickAccessPosition,
             screenFrame: targetScreen.frame,
             visibleFrame: targetScreen.visibleFrame,
-            windowSize: CGSize(width: windowWidth, height: windowHeight),
+            windowSize: Self.cardSize,
             stackIndex: 0,
             stackCount: 1
         )
@@ -89,18 +96,19 @@ final class QuickAccessWindow: NSPanel {
             defer: false
         )
 
-        self.level = .floating
+        self.level = Self.windowLevel
         self.isOpaque = false
         self.backgroundColor = .clear
         self.hasShadow = false
-        self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
-        self.isMovableByWindowBackground = true
+        self.collectionBehavior = Self.spaceBehavior
+        // Dragging the thumbnail moves the whole pile; moving one card alone would split it.
+        self.isMovableByWindowBackground = false
         self.animationBehavior = .utilityWindow
         self.hidesOnDeactivate = false
 
         let nsImage = transitionImage
 
-        let dimensions = "\(result.image.width)×\(result.image.height)"
+        let dimensions = Self.dimensions(of: result.image)
         let targetDisplay = Self.targetLanguageDisplay(settings: settings)
 
         let view = QuickAccessView(
@@ -124,13 +132,20 @@ final class QuickAccessWindow: NSPanel {
             onTranslate: { [weak self] in self?.onTranslate?() },
             onPin:       { [weak self] in self?.onPin?() },
             onPreview:   { [weak self] in self?.onPreview?() },
+            onQuickLook: { [weak self] in self?.onQuickLook?() },
             onDragStarted: { [weak self] in self?.hideDuringExternalDrag() },
             onDragEnded:   { [weak self] dropped in self?.finishExternalDrag(dropped: dropped) },
             onHoverChanged: { [weak self] hovering in self?.hoverChanged(hovering) },
+            stackRole: stackRole,
+            onToggleStack: { [weak self] in self?.onToggleStack?() },
+            onStackDrag: { [weak self] drag in self?.onStackDrag?(drag) },
+            onMarkProcessed: { [weak self] in self?.onMarkProcessed?() },
             onClose:     { [weak self] in self?.onClose?() }
         )
 
         let hostingView = NSHostingView(rootView: view)
+        // The stack controller sizes the window (card or tab); the content must not push back.
+        hostingView.sizingOptions = []
         hostingView.wantsLayer = true
         hostingView.layer?.backgroundColor = NSColor.clear.cgColor
         hostingView.layer?.cornerRadius = Self.cornerRadius
@@ -140,6 +155,46 @@ final class QuickAccessWindow: NSPanel {
         self.contentView = hostingView
         self.contentView?.wantsLayer = true
         self.contentView?.layer?.backgroundColor = NSColor.clear.cgColor
+    }
+
+    /// Shows the annotated image on the card and hands it to every later action.
+    func replaceCaptureImage(_ image: CGImage) {
+        capture = capture.replacingImage(image)
+        isAnnotated = true
+        transitionImage = Self.thumbnail(for: image, on: targetScreen)
+        guard let hostingView = contentView as? NSHostingView<QuickAccessView> else { return }
+        var view = hostingView.rootView
+        view.thumbnail = transitionImage
+        view.captureImage = image
+        view.dimensions = Self.dimensions(of: image)
+        hostingView.rootView = view
+    }
+
+    private static func dimensions(of image: CGImage) -> String {
+        "\(image.width)×\(image.height)"
+    }
+
+    /// A Retina-sized display texture; actions still receive the full capture. It matches the view's
+    /// centred aspect-fill crop before downsampling, so panoramic and portrait captures are not
+    /// enlarged from a thin strip.
+    private static func thumbnail(for image: CGImage, on screen: NSScreen) -> NSImage {
+        let displayScale = max(2, screen.backingScaleFactor)
+        let imageWidth = CGFloat(image.width)
+        let imageHeight = CGFloat(image.height)
+        let cropWidth = min(imageWidth, imageHeight * 268 / 142)
+        let cropHeight = min(imageHeight, imageWidth * 142 / 268)
+        let cropped = image.cropping(to: CGRect(
+            x: (imageWidth - cropWidth) / 2,
+            y: (imageHeight - cropHeight) / 2,
+            width: cropWidth,
+            height: cropHeight
+        )) ?? image
+        let thumbnail = ImageUtilities.scaled(
+            cropped,
+            maxWidth: Int(268 * displayScale),
+            maxHeight: Int(142 * displayScale)
+        ) ?? image
+        return NSImage(cgImage: thumbnail, size: NSSize(width: thumbnail.width, height: thumbnail.height))
     }
 
     private static func targetLanguageDisplay(settings: AppSettings) -> String? {
@@ -166,6 +221,7 @@ final class QuickAccessWindow: NSPanel {
 
     /// Auto-close waits while the pointer is over the preview, then starts over.
     private func hoverChanged(_ hovering: Bool) {
+        onStackHoverChanged?(hovering)
         guard !isClosing, alphaValueBeforeDrag == nil else { return }
         if hovering {
             stopAutoDismissTimer()
@@ -392,18 +448,10 @@ final class QuickAccessWindow: NSPanel {
         })
     }
 
-    /// Reposition this window within a stack, centering the group when requested.
-    func repositionForStack(index: Int, count: Int, animated: Bool = true) {
+    /// Move this card to its place in the pile or the expanded row.
+    func moveToStackFrame(_ newFrame: NSRect, animated: Bool) {
         guard !isClosing else { return }
         anchoredPosition = settings.quickAccessPosition
-        let newFrame = QuickAccessStackGeometry.frame(
-            position: anchoredPosition,
-            screenFrame: targetScreen.frame,
-            visibleFrame: targetScreen.visibleFrame,
-            windowSize: frame.size,
-            stackIndex: index,
-            stackCount: count
-        )
 
         if animated {
             NSAnimationContext.runAnimationGroup { ctx in
@@ -437,6 +485,10 @@ final class QuickAccessWindow: NSPanel {
     }
 }
 
+extension QuickAccessWindow: Identifiable {
+    nonisolated var id: ObjectIdentifier { ObjectIdentifier(self) }
+}
+
 @MainActor
 private final class QuickAccessTransitionWindow: NSPanel {
     private let imageView: NSImageView
@@ -459,11 +511,11 @@ private final class QuickAccessTransitionWindow: NSPanel {
             defer: false
         )
 
-        level = .floating
+        level = QuickAccessWindow.windowLevel
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        collectionBehavior = QuickAccessWindow.spaceBehavior
         hidesOnDeactivate = false
         contentView = imageView
     }

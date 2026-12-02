@@ -32,7 +32,7 @@ final class InlineAnnotationEditorWindow: NSPanel, NSWindowDelegate {
             defer: false
         )
 
-        self.level = .screenSaver
+        self.level = CapsoWindowLevel.overlay
         self.isOpaque = false
         self.backgroundColor = .clear
         self.hasShadow = false

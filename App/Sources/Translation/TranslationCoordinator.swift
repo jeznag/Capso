@@ -246,11 +246,11 @@ final class TranslationCoordinator {
         }
         window.onPinChanged = { [weak self, weak window] isPinned in
             guard let self, let window, self.resultWindow === window else { return }
-            // `.screenSaver` floats above everything — including other apps'
+            // `CapsoWindowLevel.overlay` floats above everything — including other apps'
             // windows — making the translation card genuinely always-on-top
             // when pinned. Unpinning returns to regular floating level.
             window.setPinned(isPinned)
-            window.level = isPinned ? .screenSaver : .floating
+            window.level = isPinned ? CapsoWindowLevel.overlay : .floating
         }
         resultWindow = window
         return window

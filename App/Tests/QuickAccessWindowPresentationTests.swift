@@ -42,10 +42,14 @@ final class QuickAccessWindowPresentationTests: XCTestCase {
         }
 
         XCTAssertTrue(window.styleMask.contains(.nonactivatingPanel))
-        XCTAssertEqual(window.level, .floating)
+        // Above Focus Bear's routine window (999) and the covers on its other displays (1499).
+        XCTAssertEqual(window.level, CapsoWindowLevel.overlay)
+        XCTAssertGreaterThan(window.level.rawValue, 1499)
         XCTAssertFalse(window.hidesOnDeactivate)
+        XCTAssertFalse(window.isMovableByWindowBackground)
         XCTAssertTrue(window.collectionBehavior.contains(.canJoinAllSpaces))
         XCTAssertTrue(window.collectionBehavior.contains(.fullScreenAuxiliary))
+        XCTAssertTrue(window.collectionBehavior.contains(.stationary))
     }
 
     func testShowPresentsVisibleKeyWindow() throws {

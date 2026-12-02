@@ -16,19 +16,19 @@ final class CaptureCoordinator {
     private var overlayWindows: [CaptureOverlayWindow] = []
     private var isSelectionFlowStarting = false
     private var pendingSelectionWorkItem: DispatchWorkItem?
-    /// Stack of active preview windows:
-    /// - `[0]` is the OLDEST preview, anchored at the bottom-left primary slot
-    /// - `[N]` is the NEWEST preview, sitting at the top of the visual stack
-    /// - New captures append to the end, growing the stack upward
-    /// - When the stack overflows, `[0]` (the oldest) slides off-screen to
-    ///   the left and the rest shift down one slot
-    private var quickAccessWindows: [QuickAccessWindow] = []
+    /// The pile of active previews. The newest card sits on top; when the pile
+    /// overflows, the oldest (bottom) card slides off-screen to the left.
+    private let quickAccessStack: QuickAccessStackController
+    private var quickAccessWindows: [QuickAccessWindow] { quickAccessStack.windows }
     /// Brings back the last Quick Access screenshot that was closed, timed out or pushed out of the stack.
     /// ponytail: only the last one, so at most one extra screenshot is kept in memory.
     private var reopenLastClosedQuickAccess: (() -> Void)?
     /// Maximum previews kept on-screen. Oldest is evicted when exceeded.
     private let maxQuickAccessStackSize = 5
     private var quickAccessPreviewWindow: QuickAccessPreviewWindow?
+    private var quickLookWindow: QuickAccessQuickLookWindow?
+    /// The card whose screenshot the Quick Look window shows.
+    private weak var quickLookCard: QuickAccessWindow?
     private(set) var annotationWindow: AnnotationEditorWindow?
     private var inlineAnnotationWindow: InlineAnnotationEditorWindow?
     private var allInOneToolbarWindow: CaptureAllInOneToolbarWindow?
@@ -103,6 +103,7 @@ final class CaptureCoordinator {
 
     init(settings: AppSettings) {
         self.settings = settings
+        self.quickAccessStack = QuickAccessStackController(settings: settings)
     }
 
     private func rememberSourceApplication() {
@@ -1149,7 +1150,7 @@ final class CaptureCoordinator {
                 backing: .buffered,
                 defer: false
             )
-            freezeWin.level = .screenSaver - 1
+            freezeWin.level = CapsoWindowLevel.overlay - 1
             freezeWin.isOpaque = true
             freezeWin.hasShadow = false
             freezeWin.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
@@ -1840,11 +1841,10 @@ final class CaptureCoordinator {
         animationSourceFrame: NSRect? = nil,
         context: CaptureContext? = nil
     ) -> QuickAccessWindow {
-        // If the stack is full, evict the oldest (the one anchored at the
-        // bottom slot) with a slide-off-left animation. The remaining
-        // previews will slide down one slot as part of the restack below.
-        while quickAccessWindows.count >= maxQuickAccessStackSize {
-            let oldest = quickAccessWindows.removeFirst()
+        // If the pile is full, evict the oldest (bottom) card with a
+        // slide-off-left animation; the rest of the pile closes up.
+        while quickAccessWindows.count >= maxQuickAccessStackSize,
+              let oldest = quickAccessStack.removeOldest() {
             oldest.onDismissedUnused?()
             oldest.slideOffLeftAndClose()
         }
@@ -1868,16 +1868,16 @@ final class CaptureCoordinator {
         window.onCopy = { [weak self, weak window] in
             guard let self, let window else { return }
             self.copyScreenshotToClipboard(
-                result,
+                window.capture,
                 entryID: entryID,
-                preferredFileURL: preferredFileURL,
+                preferredFileURL: window.isAnnotated ? nil : preferredFileURL,
                 pasteboard: pasteboard
             )
             self.dismissQuickAccessWindow(window)
         }
         window.onSave = { [weak self, weak window] in
             guard let self, let window else { return }
-            guard let savedFileURL = self.saveImageToFile(result, context: context) else {
+            guard let savedFileURL = self.saveImageToFile(window.capture, context: context) else {
                 self.showToast(
                     String(localized: "Failed to save screenshot"),
                     icon: "exclamationmark.triangle.fill",
@@ -1890,7 +1890,7 @@ final class CaptureCoordinator {
             if self.settings.screenshotAutoCopy,
                self.settings.screenshotClipboardContent == .filePath {
                 self.copyScreenshotToClipboard(
-                    result,
+                    window.capture,
                     entryID: entryID,
                     preferredFileURL: savedFileURL,
                     pasteboard: pasteboard
@@ -1901,11 +1901,11 @@ final class CaptureCoordinator {
         window.onSaveAs = { [weak self, weak window] in
             guard let self, let window,
                   let savedFileURL = ScreenshotSavePanel.save(
-                      result.image,
+                      window.capture.image,
                       output: self.settings.screenshotOutputOptions,
-                      date: result.timestamp,
-                      sourceAppName: result.appName,
-                      sourceWindowTitle: result.windowName,
+                      date: window.capture.timestamp,
+                      sourceAppName: window.capture.appName,
+                      sourceWindowTitle: window.capture.windowName,
                       template: self.settings.screenshotFilenameTemplate
                   ) else { return }
             self.applyFinderMetadata(to: savedFileURL, context: context)
@@ -1913,7 +1913,7 @@ final class CaptureCoordinator {
             if self.settings.screenshotAutoCopy,
                self.settings.screenshotClipboardContent == .filePath {
                 self.copyScreenshotToClipboard(
-                    result,
+                    window.capture,
                     entryID: entryID,
                     preferredFileURL: savedFileURL,
                     pasteboard: pasteboard
@@ -1921,38 +1921,40 @@ final class CaptureCoordinator {
             }
             self.dismissQuickAccessWindow(window)
         }
+        // Annotating keeps the card in the stack; a saved, copied or pinned annotation replaces its image.
         window.onAnnotate = { [weak self, weak window] in
             guard let self, let window else { return }
-            let anchor = window.targetScreen
-            self.dismissQuickAccessWindow(window)
-            self.openAnnotationEditor(result, anchorScreen: anchor)
+            self.openAnnotationEditor(window.capture, anchorScreen: window.targetScreen) { [weak window] rendered in
+                window?.replaceCaptureImage(rendered)
+            }
         }
         window.onPreview = { [weak self, weak window] in
             guard let self, let window else { return }
-            self.openQuickAccessPreview(result, anchorScreen: window.targetScreen)
+            self.openQuickAccessPreview(window.capture, anchorScreen: window.targetScreen)
         }
         window.onPin = { [weak self, weak window] in
             guard let self, let window else { return }
             let anchor = window.frame
             self.dismissQuickAccessWindow(window)
-            self.pinToScreen(result, anchor: anchor)
+            self.pinToScreen(window.capture, anchor: anchor)
         }
         window.onOCR = { [weak self, weak window] in
             guard let self, let window else { return }
             let anchor = window.targetScreen
             self.dismissQuickAccessWindow(window)
-            self.ocrCoordinator?.startVisualOCR(image: result.image, anchorScreen: anchor)
+            self.ocrCoordinator?.startVisualOCR(image: window.capture.image, anchorScreen: anchor)
         }
         window.onTranslate = { [weak self, weak window] in
             guard let self, let window else { return }
             let anchor = window.targetScreen
             self.dismissQuickAccessWindow(window)
-            self.translationCoordinator?.translate(image: result.image, anchorScreen: anchor)
+            self.translationCoordinator?.translate(image: window.capture.image, anchorScreen: anchor)
         }
-        window.onDismissedUnused = { [weak self] in
+        window.onDismissedUnused = { [weak self, weak window] in
+            let latest = window?.capture ?? result
             self?.reopenLastClosedQuickAccess = { [weak self] in
                 self?.showQuickAccess(
-                    for: result,
+                    for: latest,
                     entryID: entryID,
                     autoUpload: false,
                     preferredFileURL: preferredFileURL,
@@ -1966,9 +1968,27 @@ final class CaptureCoordinator {
             window.onDismissedUnused?()
             self.dismissQuickAccessWindow(window)
         }
+        window.onMarkProcessed = { [weak self, weak window] in
+            guard let self, let window else { return }
+            self.historyCoordinator?.setProcessed(true, entryIDs: [entryID])
+            self.dismissQuickAccessWindow(window)
+        }
+        window.onToggleStack = { [weak self] in
+            self?.quickAccessStack.toggleExpanded()
+        }
+        window.onQuickLook = { [weak self, weak window] in
+            guard let self, let window else { return }
+            self.toggleQuickLook(from: window)
+        }
+        window.onStackDrag = { [weak self] drag in
+            self?.quickAccessStack.handleDrag(drag)
+        }
+        window.onStackHoverChanged = { [weak self, weak window] hovering in
+            guard let self, let window else { return }
+            self.quickAccessStack.hoverChanged(window, isHovering: hovering)
+        }
 
-        quickAccessWindows.append(window)
-        restackQuickAccessWindows(excluding: window)
+        quickAccessStack.add(window)
         window.show(from: animationSourceFrame)
         return window
     }
@@ -1981,15 +2001,57 @@ final class CaptureCoordinator {
     }
 
     func closeAllQuickAccess() {
-        let windows = quickAccessWindows
-        quickAccessWindows = []
-        windows.forEach { $0.close() }
+        quickAccessStack.removeAll().forEach { $0.close() }
     }
 
     func reopenQuickAccess() {
         let reopen = reopenLastClosedQuickAccess
         reopenLastClosedQuickAccess = nil
         reopen?()
+    }
+
+    // MARK: - Quick Look
+
+    private func toggleQuickLook(from window: QuickAccessWindow) {
+        guard quickLookWindow == nil else {
+            closeQuickLook()
+            return
+        }
+        showQuickLook(for: quickAccessStack.hoveredWindow ?? window)
+    }
+
+    private func showQuickLook(for card: QuickAccessWindow) {
+        let quickLook = quickLookWindow ?? makeQuickLookWindow()
+        quickLookWindow = quickLook
+        quickLookCard = card
+        quickLook.show(card.capture.image, on: card.screen ?? card.targetScreen)
+    }
+
+    private func makeQuickLookWindow() -> QuickAccessQuickLookWindow {
+        let quickLook = QuickAccessQuickLookWindow()
+        quickLook.onDismiss = { [weak self] in self?.closeQuickLook() }
+        quickLook.onNavigate = { [weak self] step in self?.moveQuickLook(by: step) }
+        return quickLook
+    }
+
+    /// Arrows follow the cards as they are laid out: left to right across an open row, otherwise
+    /// newest first (the order the row unfurls in from a parked stack).
+    private func moveQuickLook(by step: Int) {
+        let cards = quickAccessStack.mode == .expanded
+            ? quickAccessWindows.sorted { $0.frame.minX < $1.frame.minX }
+            : quickAccessWindows.reversed()
+        guard let current = quickLookCard,
+              let index = cards.firstIndex(where: { $0 === current }) else { return }
+        let next = QuickAccessQuickLookLayout.index(movingFrom: index, by: step, count: cards.count)
+        guard next != index else { return }
+        showQuickLook(for: cards[next])
+    }
+
+    private func closeQuickLook() {
+        let quickLook = quickLookWindow
+        quickLookWindow = nil
+        quickLookCard = nil
+        quickLook?.close()
     }
 
     private func openQuickAccessPreview(_ result: CaptureResult, anchorScreen: NSScreen?) {
@@ -2003,44 +2065,18 @@ final class CaptureCoordinator {
         previewWindow.show()
     }
 
-    /// Remove a specific preview from the stack and close it, then slide the
-    /// remaining previews on the same screen down to collapse the gap.
+    /// Remove a specific preview from the pile and close it; the rest close the gap.
     private func dismissQuickAccessWindow(_ window: QuickAccessWindow) {
-        guard let idx = quickAccessWindows.firstIndex(where: { $0 === window }) else {
-            return
-        }
-        quickAccessWindows.remove(at: idx)
+        guard quickAccessStack.remove(window) else { return }
         window.close()
-        restackQuickAccessWindows()
     }
 
-    /// Reposition all preview windows using per-screen stacking: windows on
-    /// the same screen share a stack (index 0 at the bottom, 1 above it, …),
-    /// independent of windows on other screens.
-    ///
-    /// - Parameter skipAnimation: A window to position without animation
-    ///   (used for the newly-created preview so it appears at the correct
-    ///   slot immediately before its show() fade-in).
-    private func restackQuickAccessWindows(excluding skipAnimation: QuickAccessWindow? = nil) {
-        // Group windows by their target screen's displayID, preserving order
-        // (oldest → newest within each group) so the oldest sits at index 0.
-        var perScreen: [CGDirectDisplayID: [QuickAccessWindow]] = [:]
-        for win in quickAccessWindows {
-            let id = win.targetScreen.displayID
-            perScreen[id, default: []].append(win)
-        }
-        for (_, windows) in perScreen {
-            for (i, win) in windows.enumerated() {
-                let animated = (win !== skipAnimation)
-                win.repositionForStack(index: i, count: windows.count, animated: animated)
-            }
-        }
-    }
-
+    /// - Parameter onRendered: Receives the annotated image once it is saved, copied or pinned.
     private func openAnnotationEditor(
         _ result: CaptureResult,
         anchorScreen: NSScreen? = nil,
-        openedFileURL: URL? = nil
+        openedFileURL: URL? = nil,
+        onRendered: ((CGImage) -> Void)? = nil
     ) {
         let screen = anchorScreen ?? screenFor(result: result)
 
@@ -2075,15 +2111,18 @@ final class CaptureCoordinator {
                         sourceWindowTitle: result.windowName,
                         date: result.timestamp
                     )
+                    onRendered?(rendered)
                     self.annotationWindow = nil
                     return true
                 }
             },
             onCopy: { [weak self] (rendered: CGImage) in
                 self?.copyRenderedImage(rendered)
+                onRendered?(rendered)
                 self?.annotationWindow = nil
             },
             onPin: { [weak self] (rendered: CGImage, anchor: CGRect?) in
+                onRendered?(rendered)
                 self?.pinRenderedImage(
                     rendered,
                     anchor: anchor,

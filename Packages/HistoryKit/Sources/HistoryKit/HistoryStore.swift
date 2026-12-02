@@ -125,6 +125,13 @@ public final class HistoryStore: Sendable {
         }
     }
 
+    public func fetchEntries(ids: [UUID]) throws -> [HistoryEntry] {
+        guard !ids.isEmpty else { return [] }
+        return try dbQueue.read { db in
+            try HistoryEntry.filter(ids: ids).fetchAll(db)
+        }
+    }
+
     /// Number of timeline entries (everything except `.pdfPage` rows) in the given processed state.
     public func count(processed: HistoryProcessedFilter) throws -> Int {
         guard let request = Self.entriesRequest(for: .all) else { return 0 }

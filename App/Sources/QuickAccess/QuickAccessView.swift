@@ -6,9 +6,10 @@ import SharedKit
 import ShareKit
 
 struct QuickAccessView: View {
-    let thumbnail: NSImage
-    let captureImage: CGImage           // used for cloud upload (temp-file write)
-    let dimensions: String           // e.g. "1920×1080"
+    /// Replaced when an annotation is saved from this card.
+    var thumbnail: NSImage
+    var captureImage: CGImage           // used for cloud upload (temp-file write)
+    var dimensions: String           // e.g. "1920×1080"
     let capturedAt: Date
     let sourceAppName: String?
     let sourceWindowTitle: String?
@@ -28,9 +29,14 @@ struct QuickAccessView: View {
     let onTranslate: () -> Void
     let onPin: () -> Void
     let onPreview: () -> Void
+    let onQuickLook: () -> Void
     let onDragStarted: () -> Void
     let onDragEnded: (Bool) -> Void
     let onHoverChanged: (Bool) -> Void
+    let stackRole: QuickAccessCardStackRole
+    let onToggleStack: () -> Void
+    let onStackDrag: (QuickAccessStackDrag) -> Void
+    let onMarkProcessed: () -> Void
     let onClose: () -> Void
 
     @State private var isHovering = false
@@ -68,6 +74,49 @@ struct QuickAccessView: View {
     }
 
     var body: some View {
+        ZStack {
+            if stackRole.showsTab {
+                tabFace
+            } else {
+                cardFace
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(hiddenEscapeButton)
+        .onHover { hovering in
+            isHovering = hovering
+            onHoverChanged(hovering)
+        }
+        .onAppear {
+            prepareDragFileIfNeeded()
+            startAutoUploadIfNeeded()
+        }
+        .onDisappear { cleanupPreparedDragFile() }
+        .onChange(of: ObjectIdentifier(captureImage)) {
+            // The prepared drag file holds the old image; drag out the annotated one instead.
+            cleanupPreparedDragFile()
+            // A file already dropped elsewhere stays for that app; the next drag gets a fresh one.
+            preparedDragFileURL = nil
+            didDropDragFile = false
+            dragFileID = UUID()
+            prepareDragFileIfNeeded()
+        }
+        .focusable()
+        .focusEffectDisabled()
+        .focused($isFocused)
+        .overlay(alignment: .bottom) {
+            if case .failed(let err) = visualState {
+                FailureToast(error: err) {
+                    Task { await performUpload() }  // retry
+                } onDismiss: {
+                    visualState = .idle
+                }
+                .padding(.bottom, 8)
+            }
+        }
+    }
+
+    private var cardFace: some View {
         VStack(spacing: 8) {
             thumbnailFrame
 
@@ -82,7 +131,6 @@ struct QuickAccessView: View {
             .frame(height: 34)
         }
         .padding(8)
-        .background(hiddenEscapeButton)
         .background(
             .ultraThinMaterial,
             in: RoundedRectangle(cornerRadius: Self.panelCornerRadius, style: .continuous)
@@ -96,28 +144,72 @@ struct QuickAccessView: View {
         .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
         .offset(y: isRevealed ? -2 : 0)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.26), value: isRevealed)
-        .onHover { hovering in
-            isHovering = hovering
-            onHoverChanged(hovering)
-        }
-        .onAppear {
-            prepareDragFileIfNeeded()
-            startAutoUploadIfNeeded()
-        }
-        .onDisappear { cleanupPreparedDragFile() }
-        .focusable()
-        .focusEffectDisabled()
-        .focused($isFocused)
-        .overlay(alignment: .bottom) {
-            if case .failed(let err) = visualState {
-                FailureToast(error: err) {
-                    Task { await performUpload() }  // retry
-                } onDismiss: {
-                    visualState = .idle
+    }
+
+    // MARK: - Tab (parked stack)
+
+    private static let tabInset: CGFloat = 5
+    private static let tabThumbnailCornerRadius: CGFloat = 7
+
+    /// A sliver of the newest capture's top edge plus the count, so the parked stack stays recognisable.
+    private var tabFace: some View {
+        ZStack(alignment: .trailing) {
+            Image(nsImage: thumbnail)
+                .resizable()
+                .aspectRatio(contentMode: .fill)
+                .frame(
+                    width: QuickAccessWindow.tabSize.width - 2 * Self.tabInset,
+                    height: QuickAccessWindow.tabSize.height - 2 * Self.tabInset,
+                    alignment: .top
+                )
+                .clipShape(RoundedRectangle(cornerRadius: Self.tabThumbnailCornerRadius, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Self.tabThumbnailCornerRadius, style: .continuous)
+                        .stroke(Color.primary.opacity(0.12), lineWidth: 0.5)
+                )
+                .accessibilityHidden(true)
+                .overlay {
+                    QuickAccessStackHandle(
+                        onClick: onToggleStack,
+                        onDoubleClick: onPreview,
+                        onDrag: onStackDrag
+                    )
+                    .accessibilityHidden(true)
                 }
-                .padding(.bottom, 8)
-            }
+                .help(Text("Hover to show your screenshots. Drag to move them out of the way."))
+
+            tabBadge
+                .padding(.trailing, Self.tabInset + 4)
         }
+        .padding(Self.tabInset)
+        .background(
+            .ultraThinMaterial,
+            in: RoundedRectangle(cornerRadius: Self.panelCornerRadius, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: Self.panelCornerRadius, style: .continuous)
+                .stroke(Color.primary.opacity(0.10), lineWidth: 0.5)
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text("Screenshot stack"))
+    }
+
+    private var tabBadge: some View {
+        Button(action: onToggleStack) {
+            HStack(spacing: 3) {
+                Image(systemName: "square.stack.3d.up.fill")
+                Text(stackRole.stackCount, format: .number)
+            }
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 6)
+            .frame(height: 20)
+            .background(Color.accentColor, in: Capsule())
+            .overlay(Capsule().stroke(Color.white.opacity(0.25), lineWidth: 0.5))
+        }
+        .buttonStyle(.plain)
+        .help(Text("Show all \(stackRole.stackCount) screenshots"))
+        .accessibilityLabel(Text("Show stack of \(stackRole.stackCount) screenshots"))
     }
 
     private var panelStroke: Color {
@@ -138,26 +230,86 @@ struct QuickAccessView: View {
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .stroke(Color.primary.opacity(0.12), lineWidth: 0.5)
                 )
-                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .onTapGesture(count: 2, perform: onPreview)
-                .help("Double-click to preview")
                 .accessibilityLabel(Text("Screenshot preview"))
-                .accessibilityHint(Text("Double-click to enlarge preview"))
-
-            if isRevealed {
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.primary.opacity(0.78))
-                        .frame(width: 24, height: 24)
-                        .background(.regularMaterial, in: Circle())
-                        .overlay(Circle().stroke(Color.primary.opacity(0.10), lineWidth: 0.5))
+                .accessibilityHint(Text("Press Space to enlarge. Double-click to open it in a window."))
+                .accessibilityAction(.default, onPreview)
+                .accessibilityAction(named: Text("Enlarge"), onQuickLook)
+                .overlay {
+                    QuickAccessStackHandle(
+                        onClick: onToggleStack,
+                        onDoubleClick: onPreview,
+                        onDrag: onStackDrag
+                    )
+                    .accessibilityHidden(true)
                 }
-                .buttonStyle(.plain)
-                .padding(7)
-                .transition(.opacity)
-                .help("Close")
+                .help(Text(thumbnailHelp))
+
+            HStack(spacing: 6) {
+                HoldToProcessButton(onConfirmed: onMarkProcessed)
+                if isRevealed {
+                    closeButton
+                }
             }
+            .padding(7)
+        }
+        .overlay(alignment: .topLeading) {
+            stackControl
+                .padding(7)
+        }
+    }
+
+    private var closeButton: some View {
+        Button(action: onClose) {
+            Image(systemName: "xmark")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(.primary.opacity(0.78))
+                .frame(width: 24, height: 24)
+                .background(.regularMaterial, in: Circle())
+                .overlay(Circle().stroke(Color.primary.opacity(0.10), lineWidth: 0.5))
+        }
+        .buttonStyle(.plain)
+        .transition(.opacity)
+        .help("Close")
+    }
+
+    // MARK: - Stack
+
+    private var thumbnailHelp: String {
+        stackRole.mode == .expanded
+            ? String(localized: "Click to tuck the stack away. Drag to move it. Double-click to preview.")
+            : String(localized: "Click to show all screenshots. Drag to move the stack. Double-click to preview.")
+    }
+
+    @ViewBuilder
+    private var stackControl: some View {
+        if stackRole.showsStackBadge {
+            Button(action: onToggleStack) {
+                HStack(spacing: 4) {
+                    Image(systemName: "square.stack.3d.up.fill")
+                    Text(stackRole.stackCount, format: .number)
+                }
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 8)
+                .frame(height: 24)
+                .background(Color.accentColor, in: Capsule())
+                .overlay(Capsule().stroke(Color.white.opacity(0.25), lineWidth: 0.5))
+            }
+            .buttonStyle(.plain)
+            .help(Text("Show all \(stackRole.stackCount) screenshots"))
+            .accessibilityLabel(Text("Expand stack of \(stackRole.stackCount) screenshots"))
+        } else if stackRole.showsCollapseButton {
+            Button(action: onToggleStack) {
+                Image(systemName: "arrow.down.right.and.arrow.up.left")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.primary.opacity(0.78))
+                    .frame(width: 24, height: 24)
+                    .background(.regularMaterial, in: Circle())
+                    .overlay(Circle().stroke(Color.primary.opacity(0.10), lineWidth: 0.5))
+            }
+            .buttonStyle(.plain)
+            .help(Text("Collapse stack"))
+            .accessibilityLabel(Text("Collapse Stack"))
         }
     }
 

@@ -25,7 +25,8 @@ final class ToastWindow: NSPanel {
             defer: false
         )
 
-        self.level = .floating
+        // Toasts report the outcome of a capture, so they must show wherever the capture chrome does.
+        self.level = CapsoWindowLevel.overlay
         self.isOpaque = false
         self.backgroundColor = .clear
         self.hasShadow = false

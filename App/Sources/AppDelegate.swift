@@ -115,6 +115,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.preferencesWindow?.show(tab: tab)
             }
         }
+        observeExternalProcessedRequests()
         Task {
             await permissionManager.checkScreenRecordingPermission()
         }
@@ -125,6 +126,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 await TextRecognizer.prewarm()
             }
         }
+    }
+
+    /// Applies ticks made in other apps (Focus Bear's "Choose from Capso" picker) through the same
+    /// History path as Quick Access's hold-to-process, so the Inbox, the counts and the Finder tags all
+    /// follow. See `ExternalProcessedRequest` for why this is a distributed notification.
+    ///
+    /// `.deliverImmediately` because Capso is a menu bar app that is almost never active, and AppKit
+    /// holds distributed notifications back from an inactive app by default.
+    private func observeExternalProcessedRequests() {
+        DistributedNotificationCenter.default().addObserver(
+            self,
+            selector: #selector(handleExternalProcessedRequest(_:)),
+            name: ExternalProcessedRequest.notificationName,
+            object: nil,
+            suspensionBehavior: .deliverImmediately
+        )
+    }
+
+    @objc private func handleExternalProcessedRequest(_ notification: Notification) {
+        guard let request = ExternalProcessedRequest(userInfo: notification.userInfo) else { return }
+        historyCoordinator?.setProcessed(request.isProcessed, entryIDs: request.entryIDs)
     }
 
     /// One-time migration: clear stale KeyboardShortcuts UserDefaults so new defaults apply.

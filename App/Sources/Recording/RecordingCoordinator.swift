@@ -1344,7 +1344,7 @@ final class RecordingCoordinator {
         alert.informativeText = String(localized: "To show key presses while recording, enable Capso in System Settings > Privacy & Security > Input Monitoring, then start recording again.")
         alert.addButton(withTitle: String(localized: "Open Input Monitoring Settings"))
         alert.addButton(withTitle: String(localized: "Continue Without Overlay"))
-        alert.window.level = .screenSaver + 2
+        alert.window.level = CapsoWindowLevel.overlay + 2
         let response = alert.runModal()
         let decision = KeyPressOverlayPermissionDecision.forAlertResponse(response)
         if decision == .cancelRecording {
@@ -1446,7 +1446,7 @@ final class RecordingCoordinator {
         alert.informativeText = String(localized: "Camera access is turned off. Enable Capso in System Settings > Privacy & Security > Camera, then try again.")
         alert.addButton(withTitle: String(localized: "Open Camera Settings"))
         alert.addButton(withTitle: String(localized: "Cancel"))
-        alert.window.level = .screenSaver + 2
+        alert.window.level = CapsoWindowLevel.overlay + 2
 
         let response = alert.runModal()
         if shouldRestoreToolbar {
