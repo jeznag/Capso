@@ -26,8 +26,8 @@ final class CaptureCoordinator {
     /// Brings back the last Quick Access screenshot that was closed, timed out or pushed out of the stack.
     /// ponytail: only the last one, so at most one extra screenshot is kept in memory.
     private var reopenLastClosedQuickAccess: (() -> Void)?
-    /// Maximum previews kept on-screen. Oldest is evicted when exceeded.
-    private let maxQuickAccessStackSize = 5
+    /// Captures pushed off the stack since it was last empty. They remain in History.
+    private var quickAccessOverflow = QuickAccessStackOverflow()
     private var quickAccessPreviewWindow: QuickAccessPreviewWindow?
     private(set) var annotationWindow: AnnotationEditorWindow?
     private var inlineAnnotationWindow: InlineAnnotationEditorWindow?
@@ -1815,8 +1815,9 @@ final class CaptureCoordinator {
         // If the stack is full, evict the oldest (the one anchored at the
         // bottom slot) with a slide-off-left animation. The remaining
         // previews will slide down one slot as part of the restack below.
-        while quickAccessWindows.count >= maxQuickAccessStackSize {
+        while quickAccessWindows.count >= QuickAccessStackOverflow.maxVisible {
             let oldest = quickAccessWindows.removeFirst()
+            quickAccessOverflow.recordPushedOff()
             oldest.onDismissedUnused?()
             oldest.slideOffLeftAndClose()
         }
@@ -1928,6 +1929,9 @@ final class CaptureCoordinator {
             window.onDismissedUnused?()
             self.dismissQuickAccessWindow(window)
         }
+        window.onOpenHistory = { [weak self] in
+            self?.historyCoordinator?.showWindow()
+        }
 
         quickAccessWindows.append(window)
         restackQuickAccessWindows(excluding: window)
@@ -1945,6 +1949,7 @@ final class CaptureCoordinator {
     func closeAllQuickAccess() {
         let windows = quickAccessWindows
         quickAccessWindows = []
+        quickAccessOverflow.reset()
         windows.forEach { $0.close() }
     }
 
@@ -1972,6 +1977,7 @@ final class CaptureCoordinator {
             return
         }
         quickAccessWindows.remove(at: idx)
+        if quickAccessWindows.isEmpty { quickAccessOverflow.reset() }
         window.close()
         restackQuickAccessWindows()
     }
@@ -1984,6 +1990,10 @@ final class CaptureCoordinator {
     ///   (used for the newly-created preview so it appears at the correct
     ///   slot immediately before its show() fade-in).
     private func restackQuickAccessWindows(excluding skipAnimation: QuickAccessWindow? = nil) {
+        // Only the newest preview carries the "N more in History" pill.
+        for win in quickAccessWindows {
+            win.setHiddenCaptureCount(win === quickAccessWindows.last ? quickAccessOverflow.hiddenCount : 0)
+        }
         // Group windows by their target screen's displayID, preserving order
         // (oldest → newest within each group) so the oldest sits at index 0.
         var perScreen: [CGDirectDisplayID: [QuickAccessWindow]] = [:]

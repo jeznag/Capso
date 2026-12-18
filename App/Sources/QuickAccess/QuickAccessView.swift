@@ -5,6 +5,12 @@ import CaptureKit
 import SharedKit
 import ShareKit
 
+@MainActor
+@Observable
+final class QuickAccessOverflowModel {
+    var hiddenCount = 0
+}
+
 struct QuickAccessView: View {
     let thumbnail: NSImage
     let captureImage: CGImage           // used for cloud upload (temp-file write)
@@ -32,6 +38,8 @@ struct QuickAccessView: View {
     let onDragEnded: (Bool) -> Void
     let onHoverChanged: (Bool) -> Void
     let onClose: () -> Void
+    let overflow: QuickAccessOverflowModel
+    let onOpenHistory: () -> Void
 
     @State private var isHovering = false
     @State private var hoveredAction: HoverAction?
@@ -144,6 +152,11 @@ struct QuickAccessView: View {
                 .accessibilityLabel(Text("Screenshot preview"))
                 .accessibilityHint(Text("Double-click to enlarge preview"))
 
+            if overflow.hiddenCount > 0 {
+                hiddenCapturesPill
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            }
+
             if isRevealed {
                 Button(action: onClose) {
                     Image(systemName: "xmark")
@@ -159,6 +172,21 @@ struct QuickAccessView: View {
                 .help("Close")
             }
         }
+    }
+
+    private var hiddenCapturesPill: some View {
+        Button(action: onOpenHistory) {
+            Text("+\(overflow.hiddenCount) more in History")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.primary.opacity(0.85))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(.regularMaterial, in: Capsule())
+                .overlay(Capsule().stroke(Color.primary.opacity(0.10), lineWidth: 0.5))
+        }
+        .buttonStyle(.plain)
+        .padding(7)
+        .help("Earlier screenshots are saved in History. Click to open it.")
     }
 
     // MARK: - Caption (at rest)

@@ -22,9 +22,11 @@ final class QuickAccessWindow: NSPanel {
     var onPreview: (() -> Void)?
     var onClose: (() -> Void)?
     var onDismissedUnused: (() -> Void)?
+    var onOpenHistory: (() -> Void)?
     /// Called with the public URL string when a cloud upload succeeds.
     var onUploadSucceeded: ((String) -> Void)?
 
+    private let overflowModel = QuickAccessOverflowModel()
     private var autoDismissTimer: Timer?
     private var alphaValueBeforeDrag: CGFloat?
     private var transitionWindow: QuickAccessTransitionWindow?
@@ -127,7 +129,9 @@ final class QuickAccessWindow: NSPanel {
             onDragStarted: { [weak self] in self?.hideDuringExternalDrag() },
             onDragEnded:   { [weak self] dropped in self?.finishExternalDrag(dropped: dropped) },
             onHoverChanged: { [weak self] hovering in self?.hoverChanged(hovering) },
-            onClose:     { [weak self] in self?.onClose?() }
+            onClose:     { [weak self] in self?.onClose?() },
+            overflow: overflowModel,
+            onOpenHistory: { [weak self] in self?.onOpenHistory?() }
         )
 
         let hostingView = NSHostingView(rootView: view)
@@ -140,6 +144,11 @@ final class QuickAccessWindow: NSPanel {
         self.contentView = hostingView
         self.contentView?.wantsLayer = true
         self.contentView?.layer?.backgroundColor = NSColor.clear.cgColor
+    }
+
+    /// Captures pushed off the stack that are only reachable through History.
+    func setHiddenCaptureCount(_ count: Int) {
+        overflowModel.hiddenCount = count
     }
 
     private static func targetLanguageDisplay(settings: AppSettings) -> String? {
