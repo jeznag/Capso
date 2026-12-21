@@ -38,6 +38,7 @@ struct QuickAccessView: View {
     let onStackDrag: (QuickAccessStackDrag) -> Void
     let onMarkProcessed: () -> Void
     let onClose: () -> Void
+    let onOpenHistory: () -> Void
 
     @State private var isHovering = false
     @State private var hoveredAction: HoverAction?
@@ -244,6 +245,11 @@ struct QuickAccessView: View {
                 }
                 .help(Text(thumbnailHelp))
 
+            if stackRole.showsHiddenCapturesPill {
+                hiddenCapturesPill
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            }
+
             HStack(spacing: 6) {
                 HoldToProcessButton(onConfirmed: onMarkProcessed)
                 if isRevealed {
@@ -311,6 +317,21 @@ struct QuickAccessView: View {
             .help(Text("Collapse stack"))
             .accessibilityLabel(Text("Collapse Stack"))
         }
+    }
+
+    private var hiddenCapturesPill: some View {
+        Button(action: onOpenHistory) {
+            Text("+\(stackRole.hiddenCaptureCount) more in History")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.primary.opacity(0.85))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(.regularMaterial, in: Capsule())
+                .overlay(Capsule().stroke(Color.primary.opacity(0.10), lineWidth: 0.5))
+        }
+        .buttonStyle(.plain)
+        .padding(7)
+        .help("Earlier screenshots are saved in History. Click to open it.")
     }
 
     // MARK: - Caption (at rest)

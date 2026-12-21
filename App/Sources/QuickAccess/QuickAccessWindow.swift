@@ -49,6 +49,7 @@ final class QuickAccessWindow: NSPanel {
     var onStackHoverChanged: ((Bool) -> Void)?
     var onQuickLook: (() -> Void)?
     var onDismissedUnused: (() -> Void)?
+    var onOpenHistory: (() -> Void)?
     /// Called with the public URL string when a cloud upload succeeds.
     var onUploadSucceeded: ((String) -> Void)?
 
@@ -140,7 +141,8 @@ final class QuickAccessWindow: NSPanel {
             onToggleStack: { [weak self] in self?.onToggleStack?() },
             onStackDrag: { [weak self] drag in self?.onStackDrag?(drag) },
             onMarkProcessed: { [weak self] in self?.onMarkProcessed?() },
-            onClose:     { [weak self] in self?.onClose?() }
+            onClose:     { [weak self] in self?.onClose?() },
+            onOpenHistory: { [weak self] in self?.onOpenHistory?() }
         )
 
         let hostingView = NSHostingView(rootView: view)

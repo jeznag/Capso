@@ -10,10 +10,13 @@ final class QuickAccessCardStackRole {
     var stackCount = 1
     var isTopCard = true
     var mode: QuickAccessStackPresentation.Mode = .fullSize
+    /// Captures pushed off the pile since it was last empty; they are only reachable through History.
+    var hiddenCaptureCount = 0
 
     var showsTab: Bool { isTopCard && mode == .tab }
     var showsStackBadge: Bool { isTopCard && stackCount > 1 && mode == .fullSize }
     var showsCollapseButton: Bool { isTopCard && mode == .expanded }
+    var showsHiddenCapturesPill: Bool { isTopCard && hiddenCaptureCount > 0 && mode != .tab }
 }
 
 /// A drag on a card's thumbnail, which moves the whole pile.
@@ -29,6 +32,7 @@ final class QuickAccessStackController {
     private let settings: AppSettings
     private var state = QuickAccessStackState<QuickAccessWindow>()
     private var presentation: QuickAccessStackPresentation
+    private var overflow = QuickAccessStackOverflow()
     private var hoveredCards = Set<ObjectIdentifier>()
     /// Cards ordered out because only the top card shows as the tab.
     private var cardsHiddenBehindTab = Set<ObjectIdentifier>()
@@ -69,6 +73,7 @@ final class QuickAccessStackController {
 
     func removeOldest() -> QuickAccessWindow? {
         guard let oldest = state.removeOldest() else { return nil }
+        overflow.recordPushedOff()
         forget(oldest)
         layout(animated: true)
         return oldest
@@ -142,6 +147,7 @@ final class QuickAccessStackController {
 
     private func resetPresentation() {
         presentation.reset()
+        overflow.reset()
         deadlineTask?.cancel()
         deadlineTask = nil
     }
@@ -270,6 +276,7 @@ final class QuickAccessStackController {
             window.stackRole.stackCount = state.count
             window.stackRole.isTopCard = index == state.count - 1
             window.stackRole.mode = presentation.mode
+            window.stackRole.hiddenCaptureCount = overflow.hiddenCount
         }
     }
 

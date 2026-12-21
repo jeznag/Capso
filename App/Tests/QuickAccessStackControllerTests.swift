@@ -126,6 +126,27 @@ final class QuickAccessStackControllerTests: XCTestCase {
         XCTAssertEqual(stack.mode, .tab)
     }
 
+    func testTopCardCountsCapturesPushedOffUntilThePileEmpties() throws {
+        let stack = QuickAccessStackController(settings: settings)
+        let windows = try (0..<QuickAccessStackOverflow.maxVisible).map { _ in try makeWindow() }
+        windows.forEach(stack.add)
+        XCTAssertFalse(try XCTUnwrap(windows.last).stackRole.showsHiddenCapturesPill)
+
+        _ = stack.removeOldest()
+        _ = stack.removeOldest()
+        let newcomer = try makeWindow()
+        stack.add(newcomer)
+
+        XCTAssertEqual(newcomer.stackRole.hiddenCaptureCount, 2)
+        XCTAssertTrue(newcomer.stackRole.showsHiddenCapturesPill)
+        XCTAssertFalse(windows[3].stackRole.showsHiddenCapturesPill, "Only the top card carries the pill")
+
+        stack.removeAll().forEach { $0.close() }
+        let afterEmpty = try makeWindow()
+        stack.add(afterEmpty)
+        XCTAssertEqual(afterEmpty.stackRole.hiddenCaptureCount, 0)
+    }
+
     private func makeWindow() throws -> QuickAccessWindow {
         let context = try XCTUnwrap(CGContext(
             data: nil,

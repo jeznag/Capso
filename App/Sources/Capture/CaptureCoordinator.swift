@@ -23,8 +23,6 @@ final class CaptureCoordinator {
     /// Brings back the last Quick Access screenshot that was closed, timed out or pushed out of the stack.
     /// ponytail: only the last one, so at most one extra screenshot is kept in memory.
     private var reopenLastClosedQuickAccess: (() -> Void)?
-    /// Maximum previews kept on-screen. Oldest is evicted when exceeded.
-    private let maxQuickAccessStackSize = 5
     private var quickAccessPreviewWindow: QuickAccessPreviewWindow?
     private var quickLookWindow: QuickAccessQuickLookWindow?
     /// The card whose screenshot the Quick Look window shows.
@@ -1843,7 +1841,7 @@ final class CaptureCoordinator {
     ) -> QuickAccessWindow {
         // If the pile is full, evict the oldest (bottom) card with a
         // slide-off-left animation; the rest of the pile closes up.
-        while quickAccessWindows.count >= maxQuickAccessStackSize,
+        while quickAccessWindows.count >= QuickAccessStackOverflow.maxVisible,
               let oldest = quickAccessStack.removeOldest() {
             oldest.onDismissedUnused?()
             oldest.slideOffLeftAndClose()
@@ -1986,6 +1984,9 @@ final class CaptureCoordinator {
         window.onStackHoverChanged = { [weak self, weak window] hovering in
             guard let self, let window else { return }
             self.quickAccessStack.hoverChanged(window, isHovering: hovering)
+        }
+        window.onOpenHistory = { [weak self] in
+            self?.historyCoordinator?.showWindow()
         }
 
         quickAccessStack.add(window)
