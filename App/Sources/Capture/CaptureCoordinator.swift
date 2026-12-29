@@ -49,7 +49,13 @@ final class CaptureCoordinator {
     var ocrCoordinator: OCRCoordinator?
     var translationCoordinator: TranslationCoordinator?
     var recordingCoordinator: RecordingCoordinator?
-    var historyCoordinator: HistoryCoordinator?
+    var historyCoordinator: HistoryCoordinator? {
+        didSet {
+            historyCoordinator?.onEntriesLeftInbox = { [weak self] entryIDs in
+                self?.quickAccessEntriesLeftInbox(entryIDs)
+            }
+        }
+    }
     var shareCoordinator: ShareCoordinator?
 
     /// Post-capture action override. When set, ignores Settings toggles.
@@ -1847,6 +1853,28 @@ final class CaptureCoordinator {
             oldest.slideOffLeftAndClose()
         }
 
+        let window = makeQuickAccessWindow(
+            for: result,
+            entryID: entryID,
+            autoUpload: autoUpload,
+            preferredFileURL: preferredFileURL,
+            pasteboard: pasteboard,
+            context: context
+        )
+        quickAccessStack.add(window)
+        window.show(from: animationSourceFrame)
+        return window
+    }
+
+    /// A Quick Access card with every action wired to the capture and its History entry.
+    private func makeQuickAccessWindow(
+        for result: CaptureResult,
+        entryID: UUID,
+        autoUpload: Bool,
+        preferredFileURL: URL?,
+        pasteboard: NSPasteboard,
+        context: CaptureContext?
+    ) -> QuickAccessWindow {
         let captureScreen = NSScreen.screens.first { $0.displayID == result.displayID }
         let window = QuickAccessWindow(
             result: result,
@@ -1855,6 +1883,7 @@ final class CaptureCoordinator {
             shareCoordinator: shareCoordinator,
             autoUpload: autoUpload
         )
+        window.historyEntryID = entryID
 
         // Persist the cloud URL to history when an upload succeeds from Quick Access.
         window.onUploadSucceeded = { [weak self] urlString in
@@ -1865,13 +1894,20 @@ final class CaptureCoordinator {
         // stack slot gets dismissed — not whichever one happens to be newest.
         window.onCopy = { [weak self, weak window] in
             guard let self, let window else { return }
-            self.copyScreenshotToClipboard(
+            let didCopy = self.copyScreenshotToClipboard(
                 window.capture,
                 entryID: entryID,
                 preferredFileURL: window.isAnnotated ? nil : preferredFileURL,
                 pasteboard: pasteboard
             )
+            // Copying a screenshot is acting on it, the same as holding to mark it processed.
+            if didCopy {
+                self.historyCoordinator?.setProcessed(true, entryIDs: [entryID])
+            }
             self.dismissQuickAccessWindow(window)
+        }
+        window.onDroppedIntoOtherApp = { [weak self] in
+            self?.historyCoordinator?.setProcessed(true, entryIDs: [entryID])
         }
         window.onSave = { [weak self, weak window] in
             guard let self, let window else { return }
@@ -1966,6 +2002,11 @@ final class CaptureCoordinator {
             window.onDismissedUnused?()
             self.dismissQuickAccessWindow(window)
         }
+        window.onAutoClose = { [weak self, weak window] in
+            guard let self, let window else { return }
+            window.onDismissedUnused?()
+            self.dismissQuickAccessWindow(window, refillsFromHistory: false)
+        }
         window.onMarkProcessed = { [weak self, weak window] in
             guard let self, let window else { return }
             self.historyCoordinator?.setProcessed(true, entryIDs: [entryID])
@@ -1986,12 +2027,48 @@ final class CaptureCoordinator {
             self.quickAccessStack.hoverChanged(window, isHovering: hovering)
         }
         window.onOpenHistory = { [weak self] in
-            self?.historyCoordinator?.showWindow()
+            self?.openHistoryFromQuickAccess()
         }
-
-        quickAccessStack.add(window)
-        window.show(from: animationSourceFrame)
         return window
+    }
+
+    private func openHistoryFromQuickAccess() {
+        switch quickAccessStack.historyRequest {
+        case .focus(let entryIDs):
+            historyCoordinator?.showWindow(focusingOn: entryIDs)
+        case .history:
+            historyCoordinator?.showWindow(focusingOn: [])
+        }
+    }
+
+    /// Rebuilds the card for a capture the pile pushed off, on the pile's screen.
+    private func refillQuickAccessCard(entryID: UUID) -> QuickAccessStackOverflow.Lookup<QuickAccessWindow> {
+        guard let historyCoordinator else { return .gone }
+        let displayID = quickAccessWindows.last?.targetScreen.displayID ?? CGMainDisplayID()
+        switch historyCoordinator.restoreQuickAccessCapture(entryID: entryID, displayID: displayID) {
+        case .available(let restored):
+            return .available(makeQuickAccessWindow(
+                for: restored.result,
+                entryID: entryID,
+                autoUpload: false,
+                preferredFileURL: restored.exportedFileURL,
+                pasteboard: .general,
+                context: nil
+            ))
+        case .gone:
+            return .gone
+        case .notYetSaved:
+            return .notYetSaved
+        }
+    }
+
+    /// Processed or deleted in History, or by Focus Bear: the card leaves the pile and stops counting.
+    private func quickAccessEntriesLeftInbox(_ entryIDs: [UUID]) {
+        quickAccessStack.forgetHiddenCaptures(entryIDs)
+        let leaving = Set(entryIDs)
+        quickAccessWindows
+            .filter { $0.historyEntryID.map(leaving.contains) ?? false }
+            .forEach { dismissQuickAccessWindow($0) }
     }
 
     var hasQuickAccess: Bool { !quickAccessWindows.isEmpty }
@@ -2066,9 +2143,13 @@ final class CaptureCoordinator {
         previewWindow.show()
     }
 
-    /// Remove a specific preview from the pile and close it; the rest close the gap.
-    private func dismissQuickAccessWindow(_ window: QuickAccessWindow) {
-        guard quickAccessStack.remove(window) else { return }
+    /// Remove a specific preview from the pile and close it; the rest close the gap, and captures
+    /// waiting in History come back underneath to fill it.
+    private func dismissQuickAccessWindow(_ window: QuickAccessWindow, refillsFromHistory: Bool = true) {
+        let refillSource: QuickAccessStackController.RefillSource? = refillsFromHistory
+            ? { [weak self] entryID in self?.refillQuickAccessCard(entryID: entryID) ?? .gone }
+            : nil
+        guard quickAccessStack.remove(window, refillingFrom: refillSource) else { return }
         window.close()
     }
 

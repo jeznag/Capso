@@ -40,6 +40,11 @@ final class HistoryCoordinator {
     private(set) var totalSize: Int64 = 0
     var currentFilter: HistoryFilter = .all
     private(set) var currentProcessedFilter: HistoryProcessedFilter = .unprocessed
+    /// Set when History was opened from the Quick Access "+N more" pill: the Inbox narrowed to the
+    /// captures waiting behind the stack, newest first. Any filter change clears it.
+    private(set) var focusedEntryIDs: [UUID]?
+    /// Told when captures leave the Inbox (processed or deleted), so Quick Access can drop their cards.
+    var onEntriesLeftInbox: (([UUID]) -> Void)?
     /// Cloud sharing coordinator — set by AppDelegate after creation.
     /// Non-nil only when cloud sharing is configured.
     var shareCoordinator: ShareCoordinator?
@@ -53,6 +58,8 @@ final class HistoryCoordinator {
     private var dragFileURLs: [UUID: URL] = [:]
     private var dragPreparationTasks: [UUID: Task<Void, Never>] = [:]
     private var pendingCloudURLs = PendingHistoryCloudURLTracker()
+    /// Captures marked processed (for example by copying them) before their history insert finished.
+    private var processedBeforeInsert: Set<UUID> = []
     private var pdfImportTask: Task<Void, Never>?
 
     init(settings: AppSettings, store: HistoryStore? = nil) {
@@ -68,13 +75,35 @@ final class HistoryCoordinator {
     // MARK: - Window
 
     func showWindow() {
-        if let historyWindow {
-            historyWindow.show()
-            return
+        historyWindowForShowing().show()
+    }
+
+    /// Opens History on the captures the Quick Access stack had no room for. Raised above other
+    /// apps' floating windows, such as Focus Bear's routine, which would otherwise hide it.
+    func showWindow(focusingOn entryIDs: [UUID]) {
+        if entryIDs.isEmpty {
+            clearFocus()
+        } else {
+            focusedEntryIDs = entryIDs
+            currentFilter = .all
+            currentProcessedFilter = .unprocessed
+            activeCollectionID = nil
+            loadEntries()
         }
+        historyWindowForShowing().show(raisedAboveOtherApps: true)
+    }
+
+    func clearFocus() {
+        guard focusedEntryIDs != nil else { return }
+        focusedEntryIDs = nil
+        loadEntries()
+    }
+
+    private func historyWindowForShowing() -> HistoryWindow {
+        if let historyWindow { return historyWindow }
         let window = HistoryWindow(coordinator: self)
-        self.historyWindow = window
-        window.show()
+        historyWindow = window
+        return window
     }
 
     func toggleWindow() {
@@ -97,7 +126,7 @@ final class HistoryCoordinator {
         guard let store else { return }
         persistHeldCloudURLs(using: store)
         do {
-            entries = try store.fetchAll(filter: currentFilter, processed: currentProcessedFilter)
+            entries = narrowedToFocus(try store.fetchAll(filter: currentFilter, processed: currentProcessedFilter))
             collections = try store.fetchCollectionSummaries()
             if let activeCollectionID {
                 if collections.contains(where: { $0.id == activeCollectionID }) {
@@ -115,13 +144,27 @@ final class HistoryCoordinator {
         }
     }
 
+    /// Once every focused capture has been handled the focus ends and the whole Inbox shows again.
+    private func narrowedToFocus(_ fetched: [HistoryEntry]) -> [HistoryEntry] {
+        guard let focusedEntryIDs else { return fetched }
+        let byID = Dictionary(fetched.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let focused = focusedEntryIDs.compactMap { byID[$0] }
+        guard !focused.isEmpty else {
+            self.focusedEntryIDs = nil
+            return fetched
+        }
+        return focused
+    }
+
     func setFilter(_ filter: HistoryFilter) {
         currentFilter = filter
+        focusedEntryIDs = nil
         loadEntries()
     }
 
     func setProcessedFilter(_ filter: HistoryProcessedFilter) {
         currentProcessedFilter = filter
+        focusedEntryIDs = nil
         loadEntries()
     }
 
@@ -843,11 +886,16 @@ final class HistoryCoordinator {
 
     private func finishPendingHistoryInsert(id: UUID) {
         _ = pendingCloudURLs.finish(id: id)
+        if processedBeforeInsert.remove(id) != nil {
+            setProcessed(true, entryIDs: [id])
+            return
+        }
         loadEntries()
     }
 
     private func cancelPendingHistoryInsert(id: UUID) {
         pendingCloudURLs.cancel(id: id)
+        processedBeforeInsert.remove(id)
     }
 
     private func persistHeldCloudURLs(using store: HistoryStore) {
@@ -890,18 +938,78 @@ final class HistoryCoordinator {
             }
             syncFinderStatusTags(for: entries, isProcessed: isProcessed)
             loadEntries()
+            if isProcessed { onEntriesLeftInbox?(ids) }
         } catch {
             print("Failed to update processed status: \(error)")
         }
     }
 
     /// Marks captures processed by ID, for callers such as Quick Access that hold no `HistoryEntry`.
+    /// A capture still being saved (copied the moment it was taken) is marked once its insert lands.
     func setProcessed(_ isProcessed: Bool, entryIDs: [UUID]) {
         guard let store else { return }
         do {
-            setProcessed(isProcessed, for: try store.fetchEntries(ids: entryIDs))
+            let entries = try store.fetchEntries(ids: entryIDs)
+            rememberProcessedBeforeInsert(isProcessed, unsavedIDs: Set(entryIDs).subtracting(entries.map(\.id)))
+            setProcessed(isProcessed, for: entries)
         } catch {
             print("Failed to load entries to update processed status: \(error)")
+        }
+    }
+
+    private func rememberProcessedBeforeInsert(_ isProcessed: Bool, unsavedIDs: Set<UUID>) {
+        let pendingIDs = unsavedIDs.filter { pendingCloudURLs.contains($0) }
+        if isProcessed {
+            processedBeforeInsert.formUnion(pendingIDs)
+        } else {
+            processedBeforeInsert.subtract(pendingIDs)
+        }
+    }
+
+    // MARK: - Quick Access refill
+
+    /// A capture brought back onto the Quick Access stack from History.
+    struct RestoredQuickAccessCapture {
+        let result: CaptureResult
+        let exportedFileURL: URL?
+    }
+
+    /// Loads a capture the stack pushed off, if it is still an unprocessed screenshot whose image
+    /// is on disk.
+    func restoreQuickAccessCapture(
+        entryID: UUID,
+        displayID: CGDirectDisplayID
+    ) -> QuickAccessStackOverflow.Lookup<RestoredQuickAccessCapture> {
+        guard let store else { return .gone }
+        guard let entry = try? store.fetchEntries(ids: [entryID]).first else {
+            return pendingCloudURLs.contains(entryID) ? .notYetSaved : .gone
+        }
+        guard !entry.isProcessed,
+              let mode = Self.captureMode(for: entry.captureMode),
+              let image = loadFullImage(for: entry) else { return .gone }
+        let result = CaptureResult(
+            image: image,
+            mode: mode,
+            captureRect: CGRect(x: 0, y: 0, width: image.width, height: image.height),
+            windowName: entry.sourceWindowTitle,
+            appName: entry.sourceAppName,
+            appBundleIdentifier: entry.sourceAppBundleID,
+            timestamp: entry.createdAt,
+            displayID: displayID
+        )
+        let exportedFileURL = entry.exportedFilePath
+            .map { URL(fileURLWithPath: $0) }
+            .flatMap { FileManager.default.isReadableFile(atPath: $0.path) ? $0 : nil }
+        return .available(RestoredQuickAccessCapture(result: result, exportedFileURL: exportedFileURL))
+    }
+
+    /// Only screenshots go on the Quick Access stack.
+    private static func captureMode(for mode: HistoryCaptureMode) -> CaptureMode? {
+        switch mode {
+        case .area: .area
+        case .fullscreen: .fullscreen
+        case .window: .window
+        case .recording, .gif, .pdfPage: nil
         }
     }
 
@@ -941,6 +1049,7 @@ final class HistoryCoordinator {
             try? FileManager.default.removeItem(at: entryDir)
             clearDragFileCache(for: entry)
             loadEntries()
+            onEntriesLeftInbox?([entry.id])
         } catch {
             print("Failed to delete history entry: \(error)")
         }
@@ -1283,7 +1392,13 @@ final class HistoryCoordinator {
             pasteboard.clearContents()
             pasteboard.writeObjects([sourceURL as NSURL])
 
-        case .area, .fullscreen, .window, .pdfPage:
+        case .area, .fullscreen, .window:
+            guard let image = Self.loadCGImage(from: sourceURL),
+                  copyScreenshotToClipboard(image, preferredFileURL: sourceURL) else { return }
+            // Copying a screenshot is acting on it, the same as marking it processed.
+            if !entry.isProcessed { setProcessed(true, for: [entry]) }
+
+        case .pdfPage:
             guard let image = Self.loadCGImage(from: sourceURL) else { return }
             copyScreenshotToClipboard(image, preferredFileURL: sourceURL)
         }

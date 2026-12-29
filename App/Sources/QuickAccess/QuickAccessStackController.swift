@@ -10,13 +10,22 @@ final class QuickAccessCardStackRole {
     var stackCount = 1
     var isTopCard = true
     var mode: QuickAccessStackPresentation.Mode = .fullSize
-    /// Captures pushed off the pile since it was last empty; they are only reachable through History.
+    /// Captures pushed off the pile and still waiting in History; they come back as space frees up.
     var hiddenCaptureCount = 0
 
-    var showsTab: Bool { isTopCard && mode == .tab }
-    var showsStackBadge: Bool { isTopCard && stackCount > 1 && mode == .fullSize }
-    var showsCollapseButton: Bool { isTopCard && mode == .expanded }
-    var showsHiddenCapturesPill: Bool { isTopCard && hiddenCaptureCount > 0 && mode != .tab }
+    private var chrome: QuickAccessCardChrome {
+        QuickAccessCardChrome(
+            stackCount: stackCount,
+            isTopCard: isTopCard,
+            mode: mode,
+            hiddenCaptureCount: hiddenCaptureCount
+        )
+    }
+
+    var showsTab: Bool { chrome.showsTab }
+    var showsStackBadge: Bool { chrome.showsStackBadge }
+    var showsCollapseButton: Bool { chrome.showsCollapseButton }
+    var showsHiddenCapturesPill: Bool { chrome.showsHiddenCapturesPill }
 }
 
 /// A drag on a card's thumbnail, which moves the whole pile.
@@ -29,6 +38,9 @@ enum QuickAccessStackDrag {
 /// size, then shrinks to a small tab; resting the pointer on it unfurls a horizontal row.
 @MainActor
 final class QuickAccessStackController {
+    /// Rebuilds the card for a capture the pile pushed off, from its History entry ID.
+    typealias RefillSource = (UUID) -> QuickAccessStackOverflow.Lookup<QuickAccessWindow>
+
     private let settings: AppSettings
     private var state = QuickAccessStackState<QuickAccessWindow>()
     private var presentation: QuickAccessStackPresentation
@@ -53,30 +65,66 @@ final class QuickAccessStackController {
     var hoveredWindow: QuickAccessWindow? {
         state.cards.last { hoveredCards.contains($0.id) }
     }
+    /// What the "+N more" pill opens: the captures waiting behind the pile, if any.
+    var historyRequest: QuickAccessStackOverflow.HistoryRequest { overflow.historyRequest }
+    var hiddenCaptureCount: Int { overflow.hiddenCount }
 
     /// Adds a new capture to the top of the pile, placed immediately so its entrance
     /// animation lands where it will stay.
     func add(_ window: QuickAccessWindow) {
+        // A reopened card may be one the pile pushed off; it must not come back a second time.
+        if let entryID = window.historyEntryID { overflow.forget([entryID]) }
         state.add(window)
         presentation.captureAdded(at: .now)
-        layout(animated: true, placingImmediately: window)
+        layout(animated: true, placingImmediately: [window.id])
         scheduleNextDeadline()
     }
 
-    func remove(_ window: QuickAccessWindow) -> Bool {
+    /// Removes a card. With a `refillSource`, captures waiting in History take the space it leaves,
+    /// under the cards already there.
+    func remove(_ window: QuickAccessWindow, refillingFrom refillSource: RefillSource? = nil) -> Bool {
         guard state.remove(id: window.id) else { return false }
         forget(window)
+        let refilled = refillSource.map { refill(from: $0) } ?? []
         if state.isEmpty { resetPresentation() }
-        layout(animated: true)
+        layout(animated: true, placingImmediately: Set(refilled.map(\.id)))
+        showRefilled(refilled)
         return true
+    }
+
+    /// Captures that left the Inbox (processed or deleted elsewhere) are no longer waiting.
+    func forgetHiddenCaptures(_ entryIDs: [UUID]) {
+        overflow.forget(entryIDs)
+        updateRoles()
     }
 
     func removeOldest() -> QuickAccessWindow? {
         guard let oldest = state.removeOldest() else { return nil }
-        overflow.recordPushedOff()
+        // Without History there is nothing to bring back or count.
+        if settings.historyEnabled, let entryID = oldest.historyEntryID {
+            overflow.recordPushedOff(entryID)
+        }
         forget(oldest)
         layout(animated: true)
         return oldest
+    }
+
+    private func refill(from refillSource: RefillSource) -> [QuickAccessWindow] {
+        var refilled: [QuickAccessWindow] = []
+        while QuickAccessStackOverflow.freeSlots(visibleCount: state.count) > 0,
+              let next = overflow.takeNextRefill(refillSource) {
+            state.insertAtBottom(next.capture)
+            refilled.append(next.capture)
+        }
+        return refilled
+    }
+
+    /// Cards that came back under the tab stay hidden until the pile unfurls.
+    private func showRefilled(_ refilled: [QuickAccessWindow]) {
+        let visible = refilled.filter { !cardsHiddenBehindTab.contains($0.id) }
+        guard !visible.isEmpty else { return }
+        visible.forEach { $0.showInPile() }
+        raiseInPileOrder()
     }
 
     func removeAll() -> [QuickAccessWindow] {
@@ -187,7 +235,7 @@ final class QuickAccessStackController {
 
     // MARK: - Layout
 
-    private func layout(animated: Bool, placingImmediately newcomer: QuickAccessWindow? = nil) {
+    private func layout(animated: Bool, placingImmediately newcomers: Set<ObjectIdentifier> = []) {
         guard let newest = state.cards.last else { return }
         let origin = dragOrigin ?? displayedOrigin(for: newest)
         let screen = screen(containing: origin) ?? newest.targetScreen
@@ -195,7 +243,7 @@ final class QuickAccessStackController {
         updateRoles()
         let frames = frames(origin: origin, visibleFrame: screen.visibleFrame)
         for (window, frame) in zip(state.cards, frames) {
-            window.moveToStackFrame(frame, animated: animated && window !== newcomer)
+            window.moveToStackFrame(frame, animated: animated && !newcomers.contains(window.id))
         }
         updateTabVisibility()
     }
