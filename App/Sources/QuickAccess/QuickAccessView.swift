@@ -179,8 +179,13 @@ struct QuickAccessView: View {
                 }
                 .help(Text("Hover to show your screenshots. Drag to move them out of the way."))
 
-            tabBadge
-                .padding(.trailing, Self.tabInset + 4)
+            HStack(spacing: 4) {
+                if stackRole.showsHiddenCapturesPill {
+                    hiddenCapturesPill(isCompact: true)
+                }
+                tabBadge
+            }
+            .padding(.trailing, Self.tabInset + 4)
         }
         .padding(Self.tabInset)
         .background(
@@ -245,11 +250,6 @@ struct QuickAccessView: View {
                 }
                 .help(Text(thumbnailHelp))
 
-            if stackRole.showsHiddenCapturesPill {
-                hiddenCapturesPill
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-            }
-
             HStack(spacing: 6) {
                 HoldToProcessButton(onConfirmed: onMarkProcessed)
                 if isRevealed {
@@ -259,8 +259,13 @@ struct QuickAccessView: View {
             .padding(7)
         }
         .overlay(alignment: .topLeading) {
-            stackControl
-                .padding(7)
+            HStack(spacing: 6) {
+                stackControl
+                if stackRole.showsHiddenCapturesPill {
+                    hiddenCapturesPill(isCompact: false)
+                }
+            }
+            .padding(7)
         }
     }
 
@@ -319,19 +324,24 @@ struct QuickAccessView: View {
         }
     }
 
-    private var hiddenCapturesPill: some View {
-        Button(action: onOpenHistory) {
-            Text("+\(stackRole.hiddenCaptureCount) more in History")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.primary.opacity(0.85))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
+    /// Captures pushed off the pile, still waiting in History. Compact on the parked tab.
+    private func hiddenCapturesPill(isCompact: Bool) -> some View {
+        let count = stackRole.hiddenCaptureCount
+        return Button(action: onOpenHistory) {
+            Text(isCompact ? "+\(count)" : "+\(count) more")
+                .font(.system(size: isCompact ? 10 : 11, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(.primary.opacity(0.88))
+                .padding(.horizontal, isCompact ? 6 : 8)
+                .frame(height: isCompact ? 20 : 24)
                 .background(.regularMaterial, in: Capsule())
-                .overlay(Capsule().stroke(Color.primary.opacity(0.10), lineWidth: 0.5))
+                .overlay(Capsule().stroke(Color.primary.opacity(0.14), lineWidth: 0.5))
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .padding(7)
-        .help("Earlier screenshots are saved in History. Click to open it.")
+        .help(Text("\(count) more screenshots are waiting in History. They come back here as you clear the stack. Click to see them."))
+        .accessibilityLabel(Text("\(count) more screenshots in History"))
+        .accessibilityHint(Text("Opens History on the screenshots waiting behind the stack"))
     }
 
     // MARK: - Caption (at rest)

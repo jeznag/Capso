@@ -16,6 +16,12 @@ public struct QuickAccessStackState<Card: Identifiable> {
         cards.append(card)
     }
 
+    /// Puts an older capture back under the pile, as when one comes back from History.
+    public mutating func insertAtBottom(_ card: Card) {
+        guard !contains(card.id) else { return }
+        cards.insert(card, at: 0)
+    }
+
     /// Removes a card that was closed, acted on or marked processed. Returns whether it was in the stack.
     @discardableResult
     public mutating func remove(id: Card.ID) -> Bool {

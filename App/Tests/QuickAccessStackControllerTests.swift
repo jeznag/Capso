@@ -15,6 +15,7 @@ final class QuickAccessStackControllerTests: XCTestCase {
         settings = AppSettings(defaults: defaults)
         settings.quickAccessAutoClose = false
         settings.quickAccessPosition = .bottomLeft
+        settings.historyEnabled = true
     }
 
     override func tearDown() {
@@ -147,7 +148,72 @@ final class QuickAccessStackControllerTests: XCTestCase {
         XCTAssertEqual(afterEmpty.stackRole.hiddenCaptureCount, 0)
     }
 
-    private func makeWindow() throws -> QuickAccessWindow {
+    func testClearingSpaceBringsTheNextWaitingCaptureBackUnderThePile() throws {
+        let stack = QuickAccessStackController(settings: settings, timing: fastTiming)
+        let windows = try (0..<QuickAccessStackOverflow.maxVisible).map { _ in try makeWindow() }
+        windows.forEach(stack.add)
+        let pushedOff = try XCTUnwrap(stack.removeOldest())
+        let newest = try makeWindow()
+        stack.add(newest)
+        let pushedOffID = try XCTUnwrap(pushedOff.historyEntryID)
+        let restored = try makeWindow(entryID: pushedOffID)
+        var requested: [UUID] = []
+
+        XCTAssertTrue(stack.remove(newest) { entryID in
+            requested.append(entryID)
+            return .available(restored)
+        })
+
+        XCTAssertEqual(requested, [pushedOffID])
+        XCTAssertTrue(stack.windows.first === restored, "The capture comes back at the bottom of the pile")
+        XCTAssertEqual(stack.windows.count, QuickAccessStackOverflow.maxVisible)
+        XCTAssertEqual(stack.hiddenCaptureCount, 0)
+        XCTAssertFalse(try XCTUnwrap(stack.windows.last).stackRole.showsHiddenCapturesPill)
+    }
+
+    func testAutoCloseStyleRemovalDoesNotRefill() throws {
+        let stack = QuickAccessStackController(settings: settings)
+        let windows = try (0..<QuickAccessStackOverflow.maxVisible).map { _ in try makeWindow() }
+        windows.forEach(stack.add)
+        _ = stack.removeOldest()
+        let newest = try makeWindow()
+        stack.add(newest)
+
+        XCTAssertTrue(stack.remove(newest))
+
+        XCTAssertEqual(stack.windows.count, QuickAccessStackOverflow.maxVisible - 1)
+        XCTAssertEqual(stack.hiddenCaptureCount, 1)
+    }
+
+    func testPillShowsOnTheParkedTabAndOpensTheWaitingCaptures() throws {
+        let stack = QuickAccessStackController(settings: settings, timing: fastTiming)
+        let windows = try (0..<QuickAccessStackOverflow.maxVisible).map { _ in try makeWindow() }
+        windows.forEach(stack.add)
+        let pushedOff = try XCTUnwrap(stack.removeOldest())
+        let newest = try makeWindow()
+        stack.add(newest)
+        settleRunLoop(for: 1.2)
+
+        XCTAssertEqual(stack.mode, .tab)
+        XCTAssertTrue(newest.stackRole.showsHiddenCapturesPill)
+        XCTAssertEqual(stack.historyRequest, .focus(entryIDs: [try XCTUnwrap(pushedOff.historyEntryID)]))
+    }
+
+    func testCapturesProcessedElsewhereStopCounting() throws {
+        let stack = QuickAccessStackController(settings: settings)
+        let windows = try (0..<QuickAccessStackOverflow.maxVisible).map { _ in try makeWindow() }
+        windows.forEach(stack.add)
+        let pushedOff = try XCTUnwrap(stack.removeOldest())
+        let newest = try makeWindow()
+        stack.add(newest)
+
+        stack.forgetHiddenCaptures([try XCTUnwrap(pushedOff.historyEntryID)])
+
+        XCTAssertEqual(newest.stackRole.hiddenCaptureCount, 0)
+        XCTAssertEqual(stack.historyRequest, .history)
+    }
+
+    private func makeWindow(entryID: UUID = UUID()) throws -> QuickAccessWindow {
         let context = try XCTUnwrap(CGContext(
             data: nil,
             width: 8,
@@ -158,13 +224,15 @@ final class QuickAccessStackControllerTests: XCTestCase {
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ))
         let image = try XCTUnwrap(context.makeImage())
-        return QuickAccessWindow(
+        let window = QuickAccessWindow(
             result: CaptureResult(image: image, mode: .area, captureRect: CGRect(x: 0, y: 0, width: 8, height: 6)),
             settings: settings,
             screen: try XCTUnwrap(NSScreen.main),
             shareCoordinator: nil,
             autoUpload: false
         )
+        window.historyEntryID = entryID
+        return window
     }
 
     private func settleRunLoop(for interval: TimeInterval) {

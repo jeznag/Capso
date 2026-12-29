@@ -107,6 +107,11 @@ struct HistoryView: View {
                 Divider()
             }
 
+            if coordinator.focusedEntryIDs != nil {
+                stackFocusBanner
+                Divider()
+            }
+
             if let progress = coordinator.pdfImportProgress {
                 pdfImportProgressBanner(progress)
                 Divider()
@@ -352,6 +357,28 @@ struct HistoryView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 7)
         .background(Color.orange.opacity(0.1))
+    }
+
+    /// Shown when History was opened from the Quick Access "+N more" pill.
+    private var stackFocusBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "square.stack.3d.up.fill")
+                .foregroundStyle(Color.accentColor)
+                .font(.system(size: 12))
+            Text("\(coordinator.entries.count) screenshots waiting behind the Quick Access stack")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Spacer()
+            Button("Show Whole Inbox") {
+                coordinator.clearFocus()
+            }
+            .buttonStyle(.borderless)
+            .font(.system(size: 11.5, weight: .medium))
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 7)
+        .background(Color.accentColor.opacity(0.08))
     }
 
     // MARK: - Collections Section

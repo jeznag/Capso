@@ -7,21 +7,46 @@ import SwiftUI
 final class HistoryWindow {
     private var window: NSWindow?
     private let coordinator: HistoryCoordinator
+    private var lowerWhenInactiveObserver: NSObjectProtocol?
 
     init(coordinator: HistoryCoordinator) {
         self.coordinator = coordinator
     }
 
-    func show() {
-        if let window {
-            if window.isMiniaturized {
-                window.deminiaturize(nil)
-            }
-            window.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            return
+    /// - Parameter raisedAboveOtherApps: Lifts the window over other apps' floating windows until
+    ///   Capso is next deactivated. Quick Access cards float above Focus Bear's routine window, so a
+    ///   History window opened from one at the normal level would open, unseen, behind it.
+    func show(raisedAboveOtherApps: Bool = false) {
+        let window = self.window ?? makeWindow()
+        if window.isMiniaturized {
+            window.deminiaturize(nil)
         }
+        if raisedAboveOtherApps {
+            raiseUntilDeactivated(window)
+        }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
 
+    private func raiseUntilDeactivated(_ window: NSWindow) {
+        window.level = CapsoWindowLevel.overlay - 1
+        guard lowerWhenInactiveObserver == nil else { return }
+        lowerWhenInactiveObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self, weak window] _ in
+            MainActor.assumeIsolated {
+                window?.level = .normal
+                if let observer = self?.lowerWhenInactiveObserver {
+                    NotificationCenter.default.removeObserver(observer)
+                }
+                self?.lowerWhenInactiveObserver = nil
+            }
+        }
+    }
+
+    private func makeWindow() -> NSWindow {
         let window = HistoryNSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 760, height: 560),
             styleMask: [.titled, .closable, .resizable, .miniaturizable],
@@ -53,8 +78,7 @@ final class HistoryWindow {
         ])
 
         self.window = window
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        return window
     }
 
     func toggle() {

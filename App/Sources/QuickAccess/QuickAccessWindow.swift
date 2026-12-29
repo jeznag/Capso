@@ -50,6 +50,10 @@ final class QuickAccessWindow: NSPanel {
     var onQuickLook: (() -> Void)?
     var onDismissedUnused: (() -> Void)?
     var onOpenHistory: (() -> Void)?
+    /// The auto-close timer ran out. Unlike a close, it does not pull waiting captures back in.
+    var onAutoClose: (() -> Void)?
+    /// The screenshot was dragged out and dropped into another app.
+    var onDroppedIntoOtherApp: (() -> Void)?
     /// Called with the public URL string when a cloud upload succeeds.
     var onUploadSucceeded: ((String) -> Void)?
 
@@ -64,6 +68,8 @@ final class QuickAccessWindow: NSPanel {
     /// The screen this preview is anchored to (where the capture originated).
     let targetScreen: NSScreen
     let stackRole = QuickAccessCardStackRole()
+    /// The History entry this card shows, so the pile can bring it back after pushing it off.
+    var historyEntryID: UUID?
     /// What the card's actions act on: the capture, or its annotated version once one is saved.
     private(set) var capture: CaptureResult
     private(set) var isAnnotated = false
@@ -214,6 +220,8 @@ final class QuickAccessWindow: NSPanel {
 
     private func finishExternalDrag(dropped: Bool) {
         guard !isClosing else { return }
+        if dropped { onDroppedIntoOtherApp?() }
+        guard !isClosing else { return }
         if dropped && settings.quickAccessCloseAfterDrag {
             onClose?()
         } else {
@@ -327,6 +335,19 @@ final class QuickAccessWindow: NSPanel {
 
     func show() {
         show(from: nil)
+    }
+
+    /// Shows a card that came back under the pile, without the entrance animation or taking focus
+    /// from the card on top.
+    func showInPile() {
+        resetDismissalContentTransform()
+        isClosing = false
+        closeAnimationID = UUID()
+        ignoresMouseEvents = false
+        alphaValueBeforeDrag = nil
+        alphaValue = 1
+        orderFrontRegardless()
+        scheduleAutoDismissTimerIfNeeded()
     }
 
     override func close() {
@@ -476,7 +497,7 @@ final class QuickAccessWindow: NSPanel {
         ) { [weak self] _ in
             Task { @MainActor in
                 guard let self, !self.isClosing, self.alphaValueBeforeDrag == nil else { return }
-                self.onClose?()
+                self.onAutoClose?()
             }
         }
     }
